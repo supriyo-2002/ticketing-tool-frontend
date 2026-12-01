@@ -1,7 +1,12 @@
 
 import { tokenStorage } from "../utils/tokenStorage";
 
-const API_BASE_URL = import.meta.env.VITE_API_URL;
+const rawBaseURL =
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  "";
+
+const API_BASE_URL = rawBaseURL.replace(/\/+$/, "").replace(/\/api$/, "");
 
 const getHeaders = () => {
   const token = tokenStorage.getAccessToken();
