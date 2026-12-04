@@ -3,10 +3,99 @@ body,
 #root {
   min-height: 100%;
   width: 100%;
+  min-width: 320px;
   margin: 0;
   background-color: #020617;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   overflow-x: hidden;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 767px) {
+  #root,
+  main {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  main {
+    overflow-x: clip;
+  }
+
+  /* Keep wide data tables usable without forcing the whole page wider. */
+  .overflow-x-auto {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  table {
+    max-width: 100%;
+  }
+
+  /* Long IDs, URLs and email addresses should wrap inside cards. */
+  .break-anywhere {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  /* Dialogs and drawers stay within the visible mobile viewport. */
+  [role="dialog"] {
+    max-height: 100dvh;
+  }
+
+  /* Avoid mobile browser zoom on form controls. */
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }

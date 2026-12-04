@@ -97,9 +97,9 @@ function TicketsPageSkeleton() {
     <div className="w-full min-w-0 space-y-7 text-[#f3f5fb]">
 
       {/* HEADER */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Tickets
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
@@ -109,7 +109,7 @@ function TicketsPageSkeleton() {
 
         <button
           disabled
-          className="shrink-0 rounded-xl bg-blue-600 px-6 py-4
+          className="w-full shrink-0 rounded-xl bg-blue-600 px-5 py-3.5 sm:w-auto sm:px-6 sm:py-4
           text-sm font-semibold text-white opacity-90"
         >
           + New ticket

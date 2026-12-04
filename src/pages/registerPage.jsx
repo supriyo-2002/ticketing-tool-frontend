@@ -120,7 +120,7 @@ export default function Register() {
     <div className="grid min-h-screen w-full grid-cols-1 bg-[#0a0e1a] md:grid-cols-2">
 
       {/* LEFT SIDE - Branding panel */}
-      <div className="relative flex flex-col justify-between gap-10 overflow-hidden px-6 py-8 sm:px-8 md:gap-0 md:px-16 md:py-14">
+      <div className="relative flex flex-col justify-between gap-8 overflow-hidden px-5 py-8 sm:px-8 md:gap-0 md:px-12 md:py-12 xl:px-16 xl:py-14">
 
         <div
           className="pointer-events-none absolute inset-0"
@@ -199,7 +199,7 @@ export default function Register() {
       </div>
 
       {/* RIGHT SIDE - Register form */}
-      <div className="flex flex-col justify-center bg-[#0d1326] px-6 py-10 sm:px-8 md:px-16 lg:px-24 md:py-14">
+      <div className="flex flex-col justify-center bg-[#0d1326] px-5 py-10 sm:px-8 md:px-12 lg:px-16 xl:px-24 md:py-14">
 
         <form
           onSubmit={handleSubmit}
