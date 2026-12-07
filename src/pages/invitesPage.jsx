@@ -1,23 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { tokenStorage } from "../utils/tokenStorage";
-import { workspaceStore } from "../services/workspaceStore";
-import { clearAxiosGetCache } from "../api/axiosInstance";
 
 /* =========================
    API CONFIG
 ========================= */
 
 const API = (
-  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
   import.meta.env.VITE_API_URL ||
   ""
 ).replace(/\/+$/, "");
 
 const INVITE_PATH = "/api/auth/invite";
+const INVITES_LIST_PATH = "/api/auth/invitations";
 
-const inviteItemPath = (id) =>
-  `${INVITE_PATH}/${encodeURIComponent(id)}`;
+const inviteItemPath = (id) => `${INVITE_PATH}/${encodeURIComponent(id)}`;
 
 /* =========================
    STATIC OPTIONS
@@ -38,19 +36,16 @@ const STATUSES = [
     value: "Pending",
     badge: "border-amber-500/30 bg-amber-500/10 text-amber-300",
     dot: "bg-amber-400",
-    chip: "border-amber-500 bg-amber-500/15 text-amber-300",
   },
   {
     value: "Accepted",
     badge: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
     dot: "bg-emerald-400",
-    chip: "border-emerald-500 bg-emerald-500/15 text-emerald-300",
   },
   {
     value: "Expired",
     badge: "border-rose-500/30 bg-rose-500/10 text-rose-300",
     dot: "bg-rose-400",
-    chip: "border-rose-500 bg-rose-500/15 text-rose-300",
   },
 ];
 
@@ -69,6 +64,8 @@ const SORTS = [
   { value: "oldest", label: "Oldest first" },
   { value: "email", label: "Email A–Z" },
 ];
+
+const STATUS_TABS = ["All", ...STATUSES.map((s) => s.value)];
 
 /* =========================
    HELPERS
@@ -178,23 +175,17 @@ const getToken = () =>
 
 const currentRole = () =>
   String(
-    tokenStorage.getUser?.()?.role ??
-      tokenStorage.getUser?.()?.user_role ??
-      ""
+    tokenStorage.getUser?.()?.role ?? tokenStorage.getUser?.()?.user_role ?? ""
   ).toUpperCase();
 
 const apiMessage = (data, status) => {
   const main =
     data.message ||
-    (typeof data.error === "string"
-      ? data.error
-      : data.error?.message) ||
+    (typeof data.error === "string" ? data.error : data.error?.message) ||
     `The request failed (HTTP ${status}).`;
 
   const detail = [
-    typeof data.error === "string"
-      ? data.error
-      : data.error?.message,
+    typeof data.error === "string" ? data.error : data.error?.message,
     data.details,
     data.detail,
     data.reason,
@@ -207,17 +198,13 @@ const apiMessage = (data, status) => {
 
 async function request(path, { method = "GET", body } = {}) {
   if (!API) {
-    throw new Error(
-      "API URL is missing. Please check your frontend .env file."
-    );
+    throw new Error("API URL is missing. Please check your frontend .env file.");
   }
 
   const token = getToken();
 
   if (!token) {
-    const err = new Error(
-      "No access token found. Please sign in again."
-    );
+    const err = new Error("No access token found. Please sign in again.");
     err.status = 401;
     throw err;
   }
@@ -240,9 +227,7 @@ async function request(path, { method = "GET", body } = {}) {
       data = JSON.parse(text);
     } catch {
       if (!res.ok) {
-        const err = new Error(
-          `The request failed (HTTP ${res.status}).`
-        );
+        const err = new Error(`The request failed (HTTP ${res.status}).`);
         err.status = res.status;
         throw err;
       }
@@ -250,18 +235,13 @@ async function request(path, { method = "GET", body } = {}) {
   }
 
   if (res.status === 401) {
-    const err = new Error(
-      "Session expired. Please sign in again."
-    );
+    const err = new Error("Session expired. Please sign in again.");
     err.status = 401;
     throw err;
   }
 
   if (!res.ok || data.success === false) {
-    console.error(
-      `[API] ${method} ${path} -> HTTP ${res.status}`,
-      data
-    );
+    console.error(`[API] ${method} ${path} -> HTTP ${res.status}`, data);
 
     const err = new Error(apiMessage(data, res.status));
     err.status = res.status;
@@ -272,361 +252,28 @@ async function request(path, { method = "GET", body } = {}) {
   return data;
 }
 
+/* =========================
+   STYLE TOKENS (match Tickets page)
+========================= */
+
+const cardClasses = "rounded-2xl border border-[#1e2a44] bg-[#0f1a2e]";
+
 const inputClasses =
-  "w-full rounded-lg border border-[#243049] bg-[#0f1729] px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30";
+  "w-full rounded-xl border border-[#243049] bg-[#0f1729] px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30";
 
 const selectClasses =
-  "w-full appearance-none rounded-lg border border-[#243049] bg-[#0f1729] px-4 py-3 pr-10 text-sm text-slate-100 outline-none transition focus:border-blue-500";
+  "h-11 w-full appearance-none rounded-xl border border-[#243049] bg-[#0f1729] px-4 pr-10 text-sm text-slate-200 outline-none transition focus:border-blue-500";
 
-const labelClasses =
-  "mb-2 block text-xs font-semibold text-slate-400";
+const labelClasses = "mb-2 block text-xs font-semibold text-slate-400";
 
-/* =========================
-   SKELETON COMPONENTS
-========================= */
-
-function SkeletonBlock({ className = "", style = {} }) {
-  return (
-    <div
-      className={`animate-pulse rounded-lg bg-[#1c2940] ${className}`}
-      style={style}
-    />
-  );
-}
-
-// function InvitationPageSkeleton() {
-//   return (
-//     <div className="min-w-0 w-full space-y-6 text-slate-100">
-//       {/* HEADER */}
-//       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-//         <div className="space-y-3">
-//           <SkeletonBlock className="h-8 w-44 sm:h-9" />
-//           <SkeletonBlock className="h-4 w-64 max-w-full" />
-//         </div>
-
-//         <SkeletonBlock className="h-11 w-full rounded-xl sm:w-44" />
-//       </div>
-
-//       {/* STATUS FILTERS */}
-//       <div className="flex gap-3 overflow-hidden">
-//         {[100, 115, 115, 105].map((width, index) => (
-//           <SkeletonBlock
-//             key={index}
-//             className="h-10 shrink-0 rounded-lg"
-//             style={{ width }}
-//           />
-//         ))}
-//       </div>
-
-//       {/* DROPDOWN FILTERS */}
-//       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-//         {[1, 2, 3].map((item) => (
-//           <SkeletonBlock
-//             key={item}
-//             className="h-11 rounded-lg"
-//           />
-//         ))}
-//       </div>
-
-//       {/* SEARCH */}
-//       <SkeletonBlock className="h-11 w-full rounded-lg" />
-
-//       {/* INVITATION TABLE */}
-//       <div className="overflow-hidden rounded-xl border border-[#202c46] bg-[#101a2e]">
-//         <div className="flex items-center justify-between gap-3 border-b border-[#202c46] px-4 py-4 sm:px-5">
-//           <div className="space-y-2">
-//             <SkeletonBlock className="h-5 w-36" />
-//             <SkeletonBlock className="h-3 w-52 max-w-full" />
-//           </div>
-//           <SkeletonBlock className="h-8 w-24 rounded-lg" />
-//         </div>
-
-//         {/* MOBILE SKELETON */}
-//         <div className="divide-y divide-[#1a2640] md:hidden">
-//           {[1, 2, 3].map((item) => (
-//             <div key={item} className="space-y-4 p-4">
-//               <div className="flex items-center gap-3">
-//                 <SkeletonBlock className="h-10 w-10 shrink-0 rounded-full" />
-//                 <div className="flex-1 space-y-2">
-//                   <SkeletonBlock className="h-4 w-32" />
-//                   <SkeletonBlock className="h-3 w-48 max-w-full" />
-//                 </div>
-//               </div>
-
-//               <div className="flex gap-2">
-//                 <SkeletonBlock className="h-6 w-20 rounded-lg" />
-//                 <SkeletonBlock className="h-6 w-20 rounded-lg" />
-//               </div>
-
-//               <SkeletonBlock className="h-3 w-40" />
-
-//               <div className="flex gap-2">
-//                 <SkeletonBlock className="h-9 flex-1 rounded-lg" />
-//                 <SkeletonBlock className="h-9 flex-1 rounded-lg" />
-//               </div>
-//             </div>
-//           ))}
-//         </div>
-
-//         {/* DESKTOP SKELETON */}
-//         <div className="hidden overflow-x-auto md:block">
-//           <table className="w-full min-w-[760px]">
-//             <thead>
-//               <tr className="border-b border-[#202c46]">
-//                 {[
-//                   "Member",
-//                   "Email",
-//                   "Role",
-//                   "Status",
-//                   "Sent",
-//                   "Actions",
-//                 ].map((heading) => (
-//                   <th key={heading} className="px-5 py-4 text-left">
-//                     <SkeletonBlock className="h-3 w-16" />
-//                   </th>
-//                 ))}
-//               </tr>
-//             </thead>
-
-//             <tbody>
-//               {[1, 2, 3, 4].map((item) => (
-//                 <tr
-//                   key={item}
-//                   className="border-b border-[#1a2640]"
-//                 >
-//                   <td className="px-5 py-4">
-//                     <div className="flex items-center gap-3">
-//                       <SkeletonBlock className="h-9 w-9 rounded-full" />
-//                       <SkeletonBlock className="h-4 w-24" />
-//                     </div>
-//                   </td>
-//                   <td className="px-3 py-4">
-//                     <SkeletonBlock className="h-4 w-36" />
-//                   </td>
-//                   <td className="px-3 py-4">
-//                     <SkeletonBlock className="h-6 w-16 rounded-lg" />
-//                   </td>
-//                   <td className="px-3 py-4">
-//                     <SkeletonBlock className="h-6 w-20 rounded-lg" />
-//                   </td>
-//                   <td className="px-3 py-4">
-//                     <SkeletonBlock className="h-4 w-24" />
-//                   </td>
-//                   <td className="px-5 py-4">
-//                     <div className="flex justify-end gap-2">
-//                       <SkeletonBlock className="h-9 w-9 rounded-lg" />
-//                       <SkeletonBlock className="h-9 w-9 rounded-lg" />
-//                     </div>
-//                   </td>
-//                 </tr>
-//               ))}
-//             </tbody>
-//           </table>
-//         </div>
-//       </div>
-//     </div>
-//   );
-// }
-
-function InvitationPageSkeleton({ statusFilter = "All", counts = {} }) {
-  const statusTabs = ["All", ...STATUSES.map((s) => s.value)];
-
-  return (
-    <div className="min-w-0 w-full space-y-6 text-slate-100">
-
-      {/* PAGE HEADER */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Invitation
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Loading invitations...
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2160f5] px-5 py-3 text-sm font-semibold text-white opacity-90"
-        >
-          <span className="text-lg leading-none">+</span>
-          Invite teammate
-        </button>
-      </div>
-
-      {/* STATUS CHIPS - SAME AS ACTUAL PAGE */}
-      <div
-        className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1"
-        role="tablist"
-        aria-label="Filter by status"
-      >
-        {statusTabs.map((value) => {
-          const active = statusFilter === value;
-
-          const color = active
-            ? value === "All"
-              ? "border-blue-500 bg-blue-500/15 text-blue-300"
-              : statusStyle(value).chip
-            : "border-[#243049] bg-[#0f1729] text-slate-300";
-
-          return (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              disabled
-              className={`inline-flex shrink-0 items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition focus:outline-none ${color}`}
-            >
-              {value !== "All" && (
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    statusStyle(value).dot
-                  }`}
-                />
-              )}
-
-              {value}
-
-              <span className="text-xs opacity-70">
-                {counts[value] ?? 0}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* DROPDOWN FILTERS */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-        {[1, 2, 3].map((item) => (
-          <SkeletonBlock
-            key={item}
-            className="h-12 w-full rounded-lg"
-          />
-        ))}
-      </div>
-
-      {/* SEARCH */}
-      <SkeletonBlock className="h-12 w-full rounded-lg" />
-
-      {/* INVITATION TABLE */}
-      <section className="overflow-hidden rounded-xl border border-[#202c46] bg-[#101a2e]">
-
-        {/* TABLE HEADER */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#202c46] px-4 py-5 sm:px-5">
-          <div>
-            <h2 className="text-lg font-semibold text-white">
-              All invitations
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              View or delete the invitations you've sent.
-            </p>
-          </div>
-
-          <SkeletonBlock className="h-9 w-24 rounded-lg" />
-        </div>
-
-        {/* DESKTOP TABLE */}
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[760px] text-left text-sm">
-
-            <thead>
-              <tr className="border-b border-[#202c46] text-xs font-semibold text-slate-500">
-                {["Member", "Email", "Role", "Status", "Sent", "Actions"].map(
-                  (heading) => (
-                    <th
-                      key={heading}
-                      className="px-5 py-4 font-semibold"
-                    >
-                      {heading}
-                    </th>
-                  )
-                )}
-              </tr>
-            </thead>
-
-            <tbody>
-              {[1, 2, 3, 4, 5].map((item) => (
-                <tr
-                  key={item}
-                  className="border-b border-[#1a2640]"
-                >
-                  <td className="px-5 py-5">
-                    <div className="flex items-center gap-3">
-                      <SkeletonBlock className="h-10 w-10 rounded-full" />
-                      <SkeletonBlock className="h-4 w-24" />
-                    </div>
-                  </td>
-
-                  <td className="px-3 py-5">
-                    <SkeletonBlock className="h-4 w-36" />
-                  </td>
-
-                  <td className="px-3 py-5">
-                    <SkeletonBlock className="h-7 w-20 rounded-lg" />
-                  </td>
-
-                  <td className="px-3 py-5">
-                    <SkeletonBlock className="h-7 w-20 rounded-lg" />
-                  </td>
-
-                  <td className="px-3 py-5">
-                    <SkeletonBlock className="h-4 w-24" />
-                  </td>
-
-                  <td className="px-5 py-5">
-                    <div className="flex justify-end gap-2">
-                      <SkeletonBlock className="h-9 w-9 rounded-lg" />
-                      <SkeletonBlock className="h-9 w-9 rounded-lg" />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* MOBILE CARDS */}
-        <div className="divide-y divide-[#1a2640] md:hidden">
-          {[1, 2, 3, 4].map((item) => (
-            <div key={item} className="space-y-4 p-4">
-
-              <div className="flex items-center gap-3">
-                <SkeletonBlock className="h-10 w-10 shrink-0 rounded-full" />
-
-                <div className="flex-1 space-y-2">
-                  <SkeletonBlock className="h-4 w-32" />
-                  <SkeletonBlock className="h-3 w-48 max-w-full" />
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <SkeletonBlock className="h-7 w-20 rounded-lg" />
-                <SkeletonBlock className="h-7 w-20 rounded-lg" />
-              </div>
-
-              <SkeletonBlock className="h-3 w-40" />
-
-              <div className="flex gap-2">
-                <SkeletonBlock className="h-9 flex-1 rounded-lg" />
-                <SkeletonBlock className="h-9 flex-1 rounded-lg" />
-              </div>
-
-            </div>
-          ))}
-        </div>
-
-      </section>
-    </div>
-  );
-}
+const primaryButton =
+  "inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1d5cff] px-5 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition hover:bg-[#2f6bff] focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-60";
 
 /* =========================
-   SMALL COMPONENTS
+   ICONS
 ========================= */
 
-function ActionIcon({ type, size = 16 }) {
+function Icon({ type, size = 18 }) {
   const common = {
     width: size,
     height: size,
@@ -639,34 +286,244 @@ function ActionIcon({ type, size = 16 }) {
     "aria-hidden": true,
   };
 
-  if (type === "view") {
-    return (
-      <svg {...common}>
-        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    );
+  switch (type) {
+    case "search":
+      return (
+        <svg {...common}>
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+      );
+    case "plus":
+      return (
+        <svg {...common}>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      );
+    case "mail":
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="m3 7 9 6 9-6" />
+        </svg>
+      );
+    case "clock":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      );
+    case "check":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="m8 12 3 3 5-6" />
+        </svg>
+      );
+    case "expired":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="m9 9 6 6M15 9l-6 6" />
+        </svg>
+      );
+    case "view":
+      return (
+        <svg {...common}>
+          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      );
+    case "close":
+      return (
+        <svg {...common}>
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <path d="M3 6h18" />
+          <path d="M8 6V4h8v2" />
+          <path d="m19 6-1 14H6L5 6" />
+          <path d="M10 11v5M14 11v5" />
+        </svg>
+      );
   }
+}
 
+/* =========================
+   SKELETON
+========================= */
+
+function SkeletonBlock({ className = "", style = {} }) {
   return (
-    <svg {...common}>
-      <path d="M3 6h18" />
-      <path d="M8 6V4h8v2" />
-      <path d="m19 6-1 14H6L5 6" />
-      <path d="M10 11v5M14 11v5" />
-    </svg>
+    <div
+      className={`animate-pulse rounded-lg bg-[#1c2940] ${className}`}
+      style={style}
+    />
   );
 }
 
-function ActionButton({
-  type,
-  label,
-  onClick,
-  disabled,
-  busy,
-  danger,
-  showLabel,
-}) {
+function InvitationPageSkeleton() {
+  return (
+    <div className="min-w-0 w-full space-y-6 text-slate-100">
+      <PageHeader search="" onSearch={() => {}} disabled />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[1, 2, 3, 4].map((i) => (
+          <div key={i} className={`${cardClasses} p-5 sm:p-6`}>
+            <div className="flex items-start justify-between">
+              <SkeletonBlock className="h-4 w-28" />
+              <SkeletonBlock className="h-11 w-11 rounded-xl" />
+            </div>
+            <div className="mt-4 flex items-end justify-between">
+              <SkeletonBlock className="h-8 w-10" />
+              <SkeletonBlock className="h-3 w-24" />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <SkeletonBlock className="h-12 w-full rounded-xl sm:w-96" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:w-[540px]">
+          {[1, 2, 3].map((i) => (
+            <SkeletonBlock key={i} className="h-11 rounded-xl" />
+          ))}
+        </div>
+      </div>
+
+      <section className={`${cardClasses} overflow-hidden`}>
+        <div className="flex items-center justify-between border-b border-[#1e2a44] px-5 py-5">
+          <div className="space-y-2">
+            <SkeletonBlock className="h-5 w-36" />
+            <SkeletonBlock className="h-3 w-52 max-w-full" />
+          </div>
+          <SkeletonBlock className="h-9 w-24 rounded-lg" />
+        </div>
+
+        <div className="divide-y divide-[#1a2640]">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="flex items-center gap-4 px-5 py-4">
+              <SkeletonBlock className="h-9 w-9 shrink-0 rounded-full" />
+              <SkeletonBlock className="h-4 flex-1" />
+              <SkeletonBlock className="hidden h-7 w-20 md:block" />
+              <SkeletonBlock className="hidden h-7 w-20 md:block" />
+              <SkeletonBlock className="h-9 w-20" />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* =========================
+   SMALL COMPONENTS
+========================= */
+
+function PageHeader({ search, onSearch, onInvite, isAdmin, disabled }) {
+  return (
+    <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[#3b82f6]">
+          Workspace / Manage
+        </p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
+          Invitations
+        </h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Invite teammates and track who has joined your organization.
+        </p>
+      </div>
+
+      <div className="flex w-full flex-col gap-3 sm:flex-row lg:w-auto">
+        <div className="relative w-full sm:w-80">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">
+            <Icon type="search" size={17} />
+          </span>
+          <label htmlFor="invite-search" className="sr-only">
+            Search invitations
+          </label>
+          <input
+            id="invite-search"
+            type="search"
+            value={search}
+            onChange={(e) => onSearch(e.target.value)}
+            disabled={disabled}
+            placeholder="Search invitations..."
+            className="h-12 w-full rounded-xl border border-[#243049] bg-[#0f1729] pl-11 pr-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-blue-500 disabled:opacity-70"
+          />
+        </div>
+
+        {(isAdmin || disabled) && (
+          <button
+            type="button"
+            onClick={onInvite}
+            disabled={disabled}
+            className={primaryButton}
+          >
+            <Icon type="plus" size={18} />
+            New invitation
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, caption, icon, tone }) {
+  return (
+    <div className={`${cardClasses} p-5 sm:p-6`}>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-sm text-slate-400">{label}</p>
+        <span
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}
+        >
+          <Icon type={icon} size={19} />
+        </span>
+      </div>
+      <div className="mt-4 flex items-end justify-between gap-3">
+        <p className="text-3xl font-bold text-white">{value}</p>
+        <p className="text-right text-xs text-slate-500">{caption}</p>
+      </div>
+    </div>
+  );
+}
+
+const noticeTones = {
+  neutral: "border-[#243049] bg-[#0f1a2e] text-slate-200",
+  success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  error: "border-rose-500/30 bg-rose-500/10 text-rose-300",
+};
+
+function Notice({ tone = "neutral", children, onClose, action }) {
+  return (
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-5 py-3.5 text-sm ${noticeTones[tone]}`}
+    >
+      <span className="min-w-0 flex-1">{children}</span>
+      <div className="flex items-center gap-2">
+        {action}
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Dismiss"
+            className="text-slate-400 transition hover:text-white"
+          >
+            <Icon type="close" size={16} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ActionButton({ type, label, onClick, disabled, busy, danger, showLabel }) {
   return (
     <button
       type="button"
@@ -685,7 +542,7 @@ function ActionButton({
       {busy ? (
         <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-500 border-t-white" />
       ) : (
-        <ActionIcon type={type} />
+        <Icon type={type} size={16} />
       )}
       {showLabel && label}
     </button>
@@ -731,9 +588,7 @@ function Avatar({ email }) {
 function Modal({ title, subtitle, onClose, children }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
-
     window.addEventListener("keydown", onKey);
-
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
@@ -749,7 +604,7 @@ function Modal({ title, subtitle, onClose, children }) {
       <div
         role="dialog"
         aria-modal="true"
-        className="relative max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-[#263653] bg-[#0b1427] p-5 shadow-2xl sm:rounded-xl sm:p-6"
+        className="relative max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-[#263653] bg-[#0b1427] p-5 shadow-2xl sm:rounded-2xl sm:p-6"
       >
         <div className="mb-5 flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -757,9 +612,7 @@ function Modal({ title, subtitle, onClose, children }) {
               {title}
             </h2>
             {subtitle && (
-              <p className="mt-1 text-xs text-slate-400">
-                {subtitle}
-              </p>
+              <p className="mt-1 text-xs text-slate-400">{subtitle}</p>
             )}
           </div>
 
@@ -767,9 +620,9 @@ function Modal({ title, subtitle, onClose, children }) {
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#293752] text-sm text-slate-300 transition hover:bg-[#1a2942]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#293752] text-slate-300 transition hover:bg-[#1a2942]"
           >
-            ✕
+            <Icon type="close" size={15} />
           </button>
         </div>
 
@@ -812,9 +665,7 @@ function Field({ label, children }) {
       <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
         {label}
       </p>
-      <div className="break-words text-sm text-slate-200">
-        {children}
-      </div>
+      <div className="break-words text-sm text-slate-200">{children}</div>
     </div>
   );
 }
@@ -826,21 +677,10 @@ function Field({ label, children }) {
 export default function InvitesPage() {
   const navigate = useNavigate();
   const isAdmin = useMemo(() => currentRole() === "ADMIN", []);
-  const initialInvitesSnap = isAdmin
-    ? workspaceStore.getSnapshot("invites")
-    : null;
 
   // DATA
-  const [invites, setInvites] = useState(() =>
-    initialInvitesSnap?.data
-      ? findList(initialInvitesSnap.data)
-          .map(toInvite)
-          .filter((i) => i.email)
-      : []
-  );
-  const [loading, setLoading] = useState(
-    () => isAdmin && !initialInvitesSnap
-  );
+  const [invites, setInvites] = useState([]);
+  const [loading, setLoading] = useState(isAdmin);
   const [loadError, setLoadError] = useState("");
 
   // INVITATION FORM
@@ -865,48 +705,34 @@ export default function InvitesPage() {
   const [search, setSearch] = useState("");
 
   const handleExpired = useCallback(() => {
-    workspaceStore.clear();
     tokenStorage.clearSession?.();
     navigate("/", { replace: true });
   }, [navigate]);
 
   useEffect(() => {
     if (!success) return undefined;
-
     const timer = setTimeout(() => setSuccess(""), 5000);
-
     return () => clearTimeout(timer);
   }, [success]);
 
   /* LOAD INVITATIONS */
 
   const loadInvites = useCallback(
-    async ({ silent = false, force = false } = {}) => {
+    async ({ silent = false } = {}) => {
       if (!isAdmin) return;
-
-      await Promise.resolve();
       if (!silent) setLoading(true);
-
       setLoadError("");
 
       try {
-        const body = await workspaceStore.loadInvites({ force });
-
+        const body = await request(INVITES_LIST_PATH);
         setInvites(
           findList(body)
             .map(toInvite)
             .filter((i) => i.email)
         );
       } catch (err) {
-        if (err.status === 401 || err.response?.status === 401) {
-          return handleExpired();
-        }
-
-        setLoadError(
-          err.response?.data?.message ||
-            err.message ||
-            "Could not load invitations."
-        );
+        if (err.status === 401) return handleExpired();
+        setLoadError(err.message || "Could not load invitations.");
       } finally {
         setLoading(false);
       }
@@ -915,15 +741,8 @@ export default function InvitesPage() {
   );
 
   useEffect(() => {
-    if (!isAdmin) return;
-    const snap = workspaceStore.getSnapshot("invites");
-    if (!snap || snap.isStale) {
-      const id = setTimeout(() => {
-        void loadInvites({ silent: Boolean(snap) });
-      }, 0);
-      return () => clearTimeout(id);
-    }
-  }, [isAdmin, loadInvites]);
+    loadInvites();
+  }, [loadInvites]);
 
   /* SEND INVITATION */
 
@@ -943,7 +762,6 @@ export default function InvitesPage() {
 
   const sendInvite = async (e) => {
     e.preventDefault();
-
     setFormError("");
     setSuccess("");
 
@@ -976,16 +794,10 @@ export default function InvitesPage() {
       setShowForm(false);
       setEmail("");
 
-      workspaceStore.invalidate(["invites"]);
-      clearAxiosGetCache();
-      await loadInvites({ silent: true, force: true });
+      await loadInvites({ silent: true });
     } catch (err) {
       if (err.status === 401) return handleExpired();
-
-      setFormError(
-        err.message ||
-          "Unable to send invitation. Please try again."
-      );
+      setFormError(err.message || "Unable to send invitation. Please try again.");
     } finally {
       setSending(false);
     }
@@ -1006,21 +818,14 @@ export default function InvitesPage() {
 
     try {
       const body = await request(inviteItemPath(invite.id));
-
       const raw =
-        body.data?.invitation ??
-        body.data ??
-        body.invitation ??
-        body;
+        body.data?.invitation ?? body.data ?? body.invitation ?? body;
 
       if (raw && raw.email) {
         const fresh = toInvite(raw);
-
         setInvites((list) =>
           list.map((i) =>
-            i.id === invite.id
-              ? { ...i, ...fresh, id: i.id }
-              : i
+            i.id === invite.id ? { ...i, ...fresh, id: i.id } : i
           )
         );
       }
@@ -1039,132 +844,54 @@ export default function InvitesPage() {
     setModal({ type: "delete", id: invite.id });
   };
 
-  // const confirmDelete = async (invite) => {
-  //   if (!isAdmin || busy.id) return;
+  const confirmDelete = async (invite) => {
+    if (!isAdmin || busy.id) return;
 
-  //   setActionError("");
-  //   setBusy({ id: invite.id, action: "delete" });
-
-  //   try {
-  //     const data = await request(
-  //       inviteItemPath(invite.id),
-  //       { method: "DELETE" }
-  //     );
-
-  //     setInvites((list) =>
-  //       list.filter((i) => i.id !== invite.id)
-  //     );
-
-  //     setModal(null);
-
-  //     setSuccess(
-  //       data.message ||
-  //         `Invitation for ${invite.email} deleted.`
-  //     );
-
-  //     await loadInvites({ silent: true });
-  //   } catch (err) {
-  //     if (err.status === 401) return handleExpired();
-
-  //     setActionError(
-  //       err.message || "Could not delete the invitation."
-  //     );
-  //   } finally {
-  //     setBusy({ id: null, action: "" });
-  //   }
-  // };
-
-const confirmDelete = async (invite) => {
-  if (!isAdmin || busy.id) return;
-
-  // Validate invitation ID
-  if (!invite.id || invite.id === invite.email) {
-    setActionError("Valid invitation ID not found.");
-    return;
-  }
-
-  setActionError("");
-  setBusy({ id: invite.id, action: "delete" });
-
-  try {
-    // Call DELETE API
-    const data = await request(
-      inviteItemPath(invite.id),
-      { method: "DELETE" }
-    );
-
-    console.log("Delete API response:", data);
-
-    // Remove deleted invitation from frontend
-    setInvites((list) =>
-      list.filter((i) => i.id !== invite.id)
-    );
-
-    // Close confirmation modal
-    setModal(null);
-
-    // Show success message
-    setSuccess(
-      data.message ||
-      `Invitation for ${invite.email} deleted successfully.`
-    );
-
-    // Refresh invitation list
-    workspaceStore.invalidate(["invites"]);
-    clearAxiosGetCache();
-    await loadInvites({ silent: true, force: true });
-
-  } catch (err) {
-    console.error("Delete invitation error:", err);
-
-    if (err.status === 401) {
-      return handleExpired();
+    if (!invite.id || invite.id === invite.email) {
+      setActionError("Valid invitation ID not found.");
+      return;
     }
 
-    setActionError(
-      err.message || "Could not delete the invitation."
-    );
+    setActionError("");
+    setBusy({ id: invite.id, action: "delete" });
 
-  } finally {
-    setBusy({ id: null, action: "" });
-  }
-};
+    try {
+      const data = await request(inviteItemPath(invite.id), {
+        method: "DELETE",
+      });
+
+      setInvites((list) => list.filter((i) => i.id !== invite.id));
+      setModal(null);
+      setSuccess(
+        data.message || `Invitation for ${invite.email} deleted successfully.`
+      );
+
+      await loadInvites({ silent: true });
+    } catch (err) {
+      console.error("Delete invitation error:", err);
+      if (err.status === 401) return handleExpired();
+      setActionError(err.message || "Could not delete the invitation.");
+    } finally {
+      setBusy({ id: null, action: "" });
+    }
+  };
 
   /* FILTERING */
 
   const query = search.trim().toLowerCase();
 
   const visibleInvites = useMemo(() => {
-    const days = DATE_RANGES.find(
-      (r) => r.value === rangeFilter
-    )?.days;
-
-    const cutoff = days
-      ? Date.now() - days * 86400000
-      : null;
-
-    const time = (i) =>
-      i.sentAt ? new Date(i.sentAt).getTime() : 0;
+    const days = DATE_RANGES.find((r) => r.value === rangeFilter)?.days;
+    const cutoff = days ? Date.now() - days * 86400000 : null;
+    const time = (i) => (i.sentAt ? new Date(i.sentAt).getTime() : 0);
 
     const list = invites.filter((i) => {
-      if (
-        statusFilter !== "All" &&
-        i.status !== statusFilter
-      ) {
-        return false;
-      }
-
-      if (roleFilter !== "all" && i.role !== roleFilter) {
-        return false;
-      }
-
+      if (statusFilter !== "All" && i.status !== statusFilter) return false;
+      if (roleFilter !== "all" && i.role !== roleFilter) return false;
       if (cutoff && time(i) < cutoff) return false;
-
       if (!query) return true;
 
-      return `${i.email} ${i.role} ${i.status}`
-        .toLowerCase()
-        .includes(query);
+      return `${i.email} ${i.role} ${i.status}`.toLowerCase().includes(query);
     });
 
     return [...list].sort((a, b) =>
@@ -1174,26 +901,16 @@ const confirmDelete = async (invite) => {
           ? time(a) - time(b)
           : time(b) - time(a)
     );
-  }, [
-    invites,
-    statusFilter,
-    roleFilter,
-    rangeFilter,
-    sortBy,
-    query,
-  ]);
+  }, [invites, statusFilter, roleFilter, rangeFilter, sortBy, query]);
 
   const counts = useMemo(() => {
     const result = { All: invites.length };
-
     STATUSES.forEach((s) => {
       result[s.value] = 0;
     });
-
     invites.forEach((i) => {
       result[i.status] += 1;
     });
-
     return result;
   }, [invites]);
 
@@ -1210,15 +927,8 @@ const confirmDelete = async (invite) => {
     setSearch("");
   };
 
-  const selected = modal
-    ? invites.find((i) => i.id === modal.id)
-    : null;
-
+  const selected = modal ? invites.find((i) => i.id === modal.id) : null;
   const anyBusy = busy.id !== null;
-
-  /* ROW ACTIONS
-     Resend button intentionally hidden for now.
-  */
 
   const rowActions = (invite, showLabel) => (
     <>
@@ -1246,107 +956,98 @@ const confirmDelete = async (invite) => {
      RENDER
   ========================= */
 
-  // Show the skeleton while the first invitation request is loading.
   if (loading) {
     return <InvitationPageSkeleton />;
   }
 
   return (
     <div className="min-w-0 w-full space-y-6 text-slate-100">
+      {/* HEADER */}
+      <PageHeader
+        search={search}
+        onSearch={setSearch}
+        onInvite={openForm}
+        isAdmin={isAdmin}
+      />
 
-      {/* PAGE HEADER */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Invitation
-          </h1>
-
-          <p className="mt-1 text-sm text-slate-400">
-            {`${invites.length} ${
-              invites.length === 1
-                ? "invitation"
-                : "invitations"
-            } across your organization`}
-          </p>
-        </div>
-
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={openForm}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2160f5] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-500/10 transition hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400"
-          >
-            <span className="text-lg leading-none">+</span>
-            Invite teammate
-          </button>
-        )}
-      </div>
-
+      {/* NOTICES */}
       {!isAdmin && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
-          🔒 Only admins can view, send, resend and delete invitations.
-        </div>
+        <Notice>
+          🔒 Only admins can view, send and delete invitations.
+        </Notice>
       )}
 
       {success && (
-        <div
-          role="status"
-          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300"
-        >
+        <Notice tone="success" onClose={() => setSuccess("")}>
           {success}
-        </div>
+        </Notice>
       )}
 
       {actionError && !modal && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-        >
-          <span>{actionError}</span>
-
-          <button
-            type="button"
-            onClick={() => setActionError("")}
-            aria-label="Dismiss"
-            className="shrink-0 text-rose-200 hover:text-white"
-          >
-            ✕
-          </button>
-        </div>
+        <Notice tone="error" onClose={() => setActionError("")}>
+          {actionError}
+        </Notice>
       )}
 
       {loadError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+        <Notice
+          tone="error"
+          onClose={() => setLoadError("")}
+          action={
+            <button
+              type="button"
+              onClick={() => loadInvites()}
+              className="rounded-lg border border-rose-400/40 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500/10"
+            >
+              Try again
+            </button>
+          }
         >
-          <span>{loadError}</span>
-
-          <button
-            type="button"
-            onClick={() => loadInvites({ force: true })}
-            className="rounded-lg border border-rose-400/40 px-3 py-1.5 font-semibold hover:bg-rose-500/10"
-          >
-            Try again
-          </button>
-        </div>
+          {loadError}
+        </Notice>
       )}
 
-      {/* STATUS CHIPS */}
-      <div
-        className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1"
-        role="tablist"
-        aria-label="Filter by status"
-      >
-        {["All", ...STATUSES.map((s) => s.value)].map(
-          (value) => {
-            const active = statusFilter === value;
+      {/* STAT CARDS */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Total invitations"
+          value={counts.All}
+          caption="Across your organization"
+          icon="mail"
+          tone="bg-blue-500/10 text-blue-400"
+        />
+        <StatCard
+          label="Pending"
+          value={counts.Pending}
+          caption="Waiting for a response"
+          icon="clock"
+          tone="bg-amber-500/10 text-amber-400"
+        />
+        <StatCard
+          label="Accepted"
+          value={counts.Accepted}
+          caption="Joined the workspace"
+          icon="check"
+          tone="bg-emerald-500/10 text-emerald-400"
+        />
+        <StatCard
+          label="Expired"
+          value={counts.Expired}
+          caption="Link no longer valid"
+          icon="expired"
+          tone="bg-rose-500/10 text-rose-400"
+        />
+      </div>
 
-            const color = active
-              ? value === "All"
-                ? "border-blue-500 bg-blue-500/15 text-blue-300"
-                : statusStyle(value).chip
-              : "border-[#243049] bg-[#0f1729] text-slate-300 hover:bg-[#16213a]";
+      {/* TABS + FILTERS */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div
+          role="tablist"
+          aria-label="Filter by status"
+          className={`${cardClasses} inline-flex max-w-full gap-1 self-start overflow-x-auto rounded-xl p-1.5`}
+        >
+          {STATUS_TABS.map((value) => {
+            const active = statusFilter === value;
 
             return (
               <button
@@ -1355,96 +1056,84 @@ const confirmDelete = async (invite) => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setStatusFilter(value)}
-                className={`inline-flex shrink-0 items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${color}`}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${
+                  active
+                    ? "bg-[#1d5cff] text-white shadow-lg shadow-blue-600/20"
+                    : "text-slate-400 hover:text-white"
+                }`}
               >
-                {value !== "All" && (
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      statusStyle(value).dot
-                    }`}
-                  />
-                )}
-
                 {value}
-
-                <span className="text-xs opacity-70">
+                <span
+                  className={`rounded-md px-1.5 text-xs ${
+                    active ? "bg-white/20" : "bg-[#1a2640] text-slate-400"
+                  }`}
+                >
                   {counts[value]}
                 </span>
               </button>
             );
-          }
-        )}
-      </div>
+          })}
+        </div>
 
-      {/* DROPDOWN FILTERS */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-        <SelectBox
-          id="filter-role"
-          label="Filter by role"
-          value={roleFilter}
-          onChange={setRoleFilter}
-          options={[
-            { value: "all", label: "All roles" },
-            ...ROLES,
-          ]}
-        />
-
-        <SelectBox
-          id="filter-range"
-          label="Filter by sent date"
-          value={rangeFilter}
-          onChange={setRangeFilter}
-          options={DATE_RANGES}
-        />
-
-        <SelectBox
-          id="filter-sort"
-          label="Sort invitations"
-          value={sortBy}
-          onChange={setSortBy}
-          options={SORTS}
-        />
-      </div>
-
-      {/* SEARCH */}
-      <div>
-        <label htmlFor="invite-search" className="sr-only">
-          Search invitations
-        </label>
-
-        <input
-          id="invite-search"
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search invitations by email, role or status..."
-          className="w-full rounded-lg border border-[#243049] bg-[#0f1729] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-blue-500"
-        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:w-[540px]">
+          <SelectBox
+            id="filter-role"
+            label="Filter by role"
+            value={roleFilter}
+            onChange={setRoleFilter}
+            options={[{ value: "all", label: "All roles" }, ...ROLES]}
+          />
+          <SelectBox
+            id="filter-range"
+            label="Filter by sent date"
+            value={rangeFilter}
+            onChange={setRangeFilter}
+            options={DATE_RANGES}
+          />
+          <SelectBox
+            id="filter-sort"
+            label="Sort invitations"
+            value={sortBy}
+            onChange={setSortBy}
+            options={SORTS}
+          />
+        </div>
       </div>
 
       {/* INVITATION LIST */}
-      <div className="overflow-hidden rounded-xl border border-[#202c46] bg-[#101a2e]">
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#202c46] px-4 py-4 sm:px-5">
+      <section className={`${cardClasses} overflow-hidden`}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1e2a44] px-5 py-5">
           <div>
             <h2 className="text-lg font-semibold text-white">
-              All invitations
+              {statusFilter === "All"
+                ? "All invitations"
+                : `${statusFilter} invitations`}
             </h2>
-
             <p className="mt-1 text-xs text-slate-500">
               View or delete the invitations you've sent.
             </p>
           </div>
 
-          <span className="rounded-lg border border-[#293752] px-3 py-2 text-xs text-slate-400">
-            {visibleInvites.length} displayed
-          </span>
+          <div className="flex items-center gap-2">
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="rounded-lg px-3 py-2 text-xs font-medium text-blue-400 hover:text-blue-300"
+              >
+                Clear filters
+              </button>
+            )}
+            <span className="rounded-lg border border-[#293752] px-3 py-2 text-xs text-slate-400">
+              {visibleInvites.length} displayed
+            </span>
+          </div>
         </div>
 
         {visibleInvites.length === 0 ? (
           <div className="px-5 py-16 text-center">
-            <div className="mb-3 text-3xl text-slate-500">
-              ✉
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
+              <Icon type="mail" size={22} />
             </div>
 
             <h3 className="text-base font-semibold text-white">
@@ -1465,19 +1154,10 @@ const confirmDelete = async (invite) => {
               <button
                 type="button"
                 onClick={openForm}
-                className="mt-5 rounded-lg bg-[#2160f5] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500"
+                className={`${primaryButton} mt-5 h-11`}
               >
-                + Invite teammate
-              </button>
-            )}
-
-            {invites.length > 0 && filtersActive && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="mt-5 rounded-lg border border-[#34435e] px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:bg-[#1a2942]"
-              >
-                Clear filters
+                <Icon type="plus" size={17} />
+                New invitation
               </button>
             )}
           </div>
@@ -1486,18 +1166,13 @@ const confirmDelete = async (invite) => {
             {/* MOBILE CARDS */}
             <div className="divide-y divide-[#1a2640] md:hidden">
               {visibleInvites.map((inv) => (
-                <article
-                  key={inv.id}
-                  className="space-y-3 p-4"
-                >
+                <article key={inv.id} className="space-y-3 p-4">
                   <div className="flex items-center gap-3">
                     <Avatar email={inv.email} />
-
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-white">
                         {inv.email.split("@")[0]}
                       </p>
-
                       <p className="truncate text-xs text-slate-400">
                         {inv.email}
                       </p>
@@ -1510,47 +1185,26 @@ const confirmDelete = async (invite) => {
                   </div>
 
                   <div className="text-xs text-slate-500">
-                    <p>
-                      Sent{" "}
-                      {inv.sentAt
-                        ? formatTime(inv.sentAt)
-                        : "—"}
-                    </p>
-
+                    <p>Sent {inv.sentAt ? formatTime(inv.sentAt) : "—"}</p>
                     {expiryNote(inv) && (
-                      <p className="mt-0.5">
-                        {expiryNote(inv)}
-                      </p>
+                      <p className="mt-0.5">{expiryNote(inv)}</p>
                     )}
                   </div>
 
-                  <div className="flex gap-2">
-                    {rowActions(inv, true)}
-                  </div>
+                  <div className="flex gap-2">{rowActions(inv, true)}</div>
                 </article>
               ))}
             </div>
 
             {/* DESKTOP TABLE */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[760px] text-left text-sm">
+              <table className="w-full min-w-[650px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-[#202c46] text-xs font-semibold text-slate-500">
-                    <th className="px-5 py-3 font-semibold">
-                      Member
-                    </th>
-                    <th className="px-3 py-3 font-semibold">
-                      Email
-                    </th>
-                    <th className="px-3 py-3 font-semibold">
-                      Role
-                    </th>
-                    <th className="px-3 py-3 font-semibold">
-                      Status
-                    </th>
-                    <th className="px-3 py-3 font-semibold">
-                      Sent
-                    </th>
+                  <tr className="border-b border-[#1e2a44] text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-5 py-3 font-semibold">Email</th>
+                    <th className="px-3 py-3 font-semibold">Role</th>
+                    <th className="px-3 py-3 font-semibold">Status</th>
+                    <th className="px-3 py-3 font-semibold">Sent</th>
                     <th className="px-5 py-3 text-right font-semibold">
                       Actions
                     </th>
@@ -1564,17 +1218,19 @@ const confirmDelete = async (invite) => {
                       className="border-b border-[#1a2640] transition last:border-0 hover:bg-[#121e35]"
                     >
                       <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
                           <Avatar email={inv.email} />
-
-                          <span className="max-w-[160px] truncate font-semibold text-white">
-                            {inv.email.split("@")[0]}
-                          </span>
+                          <div className="min-w-0">
+                            <p className="max-w-[260px] truncate font-medium text-white">
+                              {inv.email}
+                            </p>
+                            {expiryNote(inv) && (
+                              <p className="text-xs text-slate-500">
+                                {expiryNote(inv)}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </td>
-
-                      <td className="max-w-[220px] truncate px-3 py-4 text-slate-400">
-                        {inv.email}
                       </td>
 
                       <td className="px-3 py-4">
@@ -1586,11 +1242,7 @@ const confirmDelete = async (invite) => {
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-4 text-xs text-slate-500">
-                        <p>
-                          {inv.sentAt
-                            ? formatTime(inv.sentAt)
-                            : "—"}
-                        </p>
+                        {inv.sentAt ? formatTime(inv.sentAt) : "—"}
                       </td>
 
                       <td className="px-5 py-4">
@@ -1605,7 +1257,7 @@ const confirmDelete = async (invite) => {
             </div>
           </>
         )}
-      </div>
+      </section>
 
       {/* INVITE MODAL */}
       {showForm && isAdmin && (
@@ -1625,13 +1277,9 @@ const confirmDelete = async (invite) => {
             )}
 
             <div>
-              <label
-                htmlFor="invite-email"
-                className={labelClasses}
-              >
+              <label htmlFor="invite-email" className={labelClasses}>
                 Email address *
               </label>
-
               <input
                 id="invite-email"
                 type="email"
@@ -1648,19 +1296,15 @@ const confirmDelete = async (invite) => {
             </div>
 
             <div>
-              <label
-                htmlFor="invite-role"
-                className={labelClasses}
-              >
+              <label htmlFor="invite-role" className={labelClasses}>
                 Assign role
               </label>
-
               <div className="relative">
                 <select
                   id="invite-role"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  className={selectClasses}
+                  className={`${selectClasses} h-12`}
                 >
                   {ROLES.map((r) => (
                     <option key={r.value} value={r.value}>
@@ -1668,7 +1312,6 @@ const confirmDelete = async (invite) => {
                     </option>
                   ))}
                 </select>
-
                 <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-400">
                   ⌄
                 </span>
@@ -1679,15 +1322,14 @@ const confirmDelete = async (invite) => {
               <button
                 type="button"
                 onClick={closeForm}
-                className="rounded-lg border border-[#34435e] px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-[#1a2942]"
+                className="rounded-xl border border-[#34435e] px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-[#1a2942]"
               >
                 Cancel
               </button>
-
               <button
                 type="submit"
                 disabled={sending}
-                className="rounded-lg bg-[#2160f5] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className={`${primaryButton} h-11`}
               >
                 {sending ? "Sending..." : "Send invitation"}
               </button>
@@ -1721,7 +1363,6 @@ const confirmDelete = async (invite) => {
           <div className="mb-5 flex flex-wrap items-center gap-2">
             <RoleBadge role={selected.role} />
             <StatusPill status={selected.status} />
-
             {expiryNote(selected) && (
               <span className="text-xs text-slate-500">
                 {expiryNote(selected)}
@@ -1729,39 +1370,21 @@ const confirmDelete = async (invite) => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-5 rounded-xl border border-[#26344e] bg-[#101a2e] p-4 sm:grid-cols-2">
-            <Field label="Email">
-              {selected.email}
-            </Field>
-
+          <div className={`${cardClasses} grid grid-cols-1 gap-5 p-4 sm:grid-cols-2`}>
+            <Field label="Email">{selected.email}</Field>
             <Field label="Role">
-              {selected.role === "ADMIN"
-                ? "Admin"
-                : "Employee"}
+              {selected.role === "ADMIN" ? "Admin" : "Employee"}
             </Field>
-
             <Field label="Sent">
-              {selected.sentAt
-                ? formatTime(selected.sentAt)
-                : "—"}
+              {selected.sentAt ? formatTime(selected.sentAt) : "—"}
             </Field>
-
             <Field label="Expires">
-              {selected.expiresAt
-                ? formatTime(selected.expiresAt)
-                : "—"}
+              {selected.expiresAt ? formatTime(selected.expiresAt) : "—"}
             </Field>
-
             <Field label="Accepted">
-              {selected.acceptedAt
-                ? formatTime(selected.acceptedAt)
-                : "Not yet"}
+              {selected.acceptedAt ? formatTime(selected.acceptedAt) : "Not yet"}
             </Field>
-
-            <Field label="Times resent">
-              {selected.resendCount}
-            </Field>
-
+            <Field label="Times resent">{selected.resendCount}</Field>
             <div className="sm:col-span-2">
               <Field label="Invitation ID">
                 <span className="font-mono text-xs text-slate-400">
@@ -1775,17 +1398,16 @@ const confirmDelete = async (invite) => {
             <button
               type="button"
               onClick={closeModal}
-              className="rounded-lg border border-[#34435e] px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-[#1a2942]"
+              className="rounded-xl border border-[#34435e] px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-[#1a2942]"
             >
               Close
             </button>
-
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => openDelete(selected)}
                 disabled={anyBusy}
-                className="rounded-lg border border-rose-500/40 px-5 py-2.5 text-sm font-medium text-rose-300 transition hover:bg-rose-500/10 disabled:opacity-50"
+                className="rounded-xl border border-rose-500/40 px-5 py-2.5 text-sm font-medium text-rose-300 transition hover:bg-rose-500/10 disabled:opacity-50"
               >
                 Delete
               </button>
@@ -1803,11 +1425,9 @@ const confirmDelete = async (invite) => {
         >
           <p className="text-sm text-slate-300">
             The invitation for{" "}
-            <span className="font-semibold text-white">
-              {selected.email}
-            </span>{" "}
-            will be deleted. If it hasn't been accepted, the
-            link in their email will stop working.
+            <span className="font-semibold text-white">{selected.email}</span>{" "}
+            will be deleted. If it hasn't been accepted, the link in their
+            email will stop working.
           </p>
 
           {actionError && (
@@ -1823,19 +1443,17 @@ const confirmDelete = async (invite) => {
             <button
               type="button"
               onClick={closeModal}
-              className="rounded-lg border border-[#34435e] px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-[#1a2942]"
+              className="rounded-xl border border-[#34435e] px-5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-[#1a2942]"
             >
               Cancel
             </button>
-
             <button
               type="button"
               onClick={() => confirmDelete(selected)}
               disabled={anyBusy}
-              className="rounded-lg bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busy.id === selected.id &&
-              busy.action === "delete"
+              {busy.id === selected.id && busy.action === "delete"
                 ? "Deleting..."
                 : "Delete invitation"}
             </button>
