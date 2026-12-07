@@ -20,8 +20,6 @@ export const addTicketComment = async (ticketId, content) => {
         throw new Error("Comment text cannot be empty.");
     }
 
-
-
     const response = await axiosInstance.post(
         `/api/tickets/${encodeURIComponent(ticketId)}/comments`,
         { content: trimmedContent }
