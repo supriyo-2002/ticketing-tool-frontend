@@ -504,63 +504,140 @@
 
 
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-    getProjects,
-    getPriorities,
-    getEmployees,
-    getWorkItems,
-} from "../../api/workItem.js";
-
-import { getStatuses } from "../../api/statuses.js";
+import { workspaceStore } from "../../services/workspaceStore.js";
+import { clearAxiosGetCache } from "../../api/axiosInstance.js";
 
 import CreateStoryModal from "./CreateStoryModal.jsx";
 import CreateTaskModal from "./CreateTaskModal.jsx";
 
-function WorkItems({ onCountsChange }) {
-    const [projects, setProjects] = useState([]);
-    const [ticketStatuses, setTicketStatuses] = useState([]);
-    const [priorities, setPriorities] = useState([]);
-    const [employees, setEmployees] = useState([]);
+const ALL_PROJECTS = "ALL";
 
-    const [stories, setStories] = useState([]);
-    const [tasks, setTasks] = useState([]);
+const itemTypeOf = (item) =>
+    String(item?.ticket_type || item?.type || "").toUpperCase();
 
-    const [selectedProject, setSelectedProject] = useState("");
-    const [loading, setLoading] = useState(false);
+const itemIdOf = (item) => item?.ticket_id ?? item?.id;
+
+const itemProjectIdOf = (item) =>
+    item?.project_id ?? item?.project?.project_id ?? "";
+
+const sortNewestFirst = (items) =>
+    [...items].sort((a, b) => {
+        const ta = a?.created_at ? new Date(a.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+        const tb = b?.created_at ? new Date(b.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+        if (Number.isNaN(ta) || Number.isNaN(tb)) return 0;
+        return tb - ta;
+    });
+
+function WorkItems({ onCountsChange, onWorkItemsChanged }) {
+    const initialProjects = workspaceStore.getSnapshot("projects")?.data || [];
+    const initialStatuses = workspaceStore.getSnapshot("statuses")?.data || [];
+    const initialPriorities = workspaceStore.getSnapshot("priorities")?.data || [];
+    const initialEmployees = workspaceStore.getSnapshot("employees")?.data || [];
+    const initialTicketsSnap = workspaceStore.getSnapshot("tickets");
+
+    const [projects, setProjects] = useState(initialProjects);
+    const [ticketStatuses, setTicketStatuses] = useState(initialStatuses);
+    const [priorities, setPriorities] = useState(initialPriorities);
+    const [employees, setEmployees] = useState(initialEmployees);
+
+    const [stories, setStories] = useState(() =>
+        Array.isArray(initialTicketsSnap?.data)
+            ? sortNewestFirst(
+                initialTicketsSnap.data.filter(
+                    (item) => itemTypeOf(item) === "STORY"
+                )
+            )
+            : []
+    );
+    const [tasks, setTasks] = useState(() =>
+        Array.isArray(initialTicketsSnap?.data)
+            ? initialTicketsSnap.data.filter(
+                (item) => itemTypeOf(item) === "TASK"
+            )
+            : []
+    );
+
+    const [selectedProject, setSelectedProject] = useState(ALL_PROJECTS);
+    const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
+    const projectDropdownRef = useRef(null);
+    const [loading, setLoading] = useState(() => !initialTicketsSnap);
     const [error, setError] = useState("");
 
     const [showStoryModal, setShowStoryModal] = useState(false);
     const [showTaskModal, setShowTaskModal] = useState(false);
     const [selectedParentStoryId, setSelectedParentStoryId] = useState("");
+    const [taskModalProjectId, setTaskModalProjectId] = useState("");
+    const recentlyCreatedRef = useRef(new Map());
+    const activeProjectRef = useRef(selectedProject);
 
-    // Load dropdown information
+    useEffect(() => {
+        activeProjectRef.current = selectedProject;
+    }, [selectedProject]);
+
+    useEffect(() => {
+        if (!projectDropdownOpen) return undefined;
+
+        const handleOutside = (event) => {
+            if (
+                projectDropdownRef.current &&
+                !projectDropdownRef.current.contains(event.target)
+            ) {
+                setProjectDropdownOpen(false);
+            }
+        };
+
+        const handleKey = (event) => {
+            if (event.key === "Escape") {
+                setProjectDropdownOpen(false);
+            }
+        };
+
+        document.addEventListener("mousedown", handleOutside);
+        document.addEventListener("touchstart", handleOutside);
+        window.addEventListener("keydown", handleKey);
+
+        return () => {
+            document.removeEventListener("mousedown", handleOutside);
+            document.removeEventListener("touchstart", handleOutside);
+            window.removeEventListener("keydown", handleKey);
+        };
+    }, [projectDropdownOpen]);
+
+    const selectedProjectLabel =
+        selectedProject === ALL_PROJECTS
+            ? "All Projects"
+            : projects.find(
+                  (p) => String(p.project_id) === String(selectedProject)
+              )?.project_name ||
+              projects.find(
+                  (p) => String(p.project_id) === String(selectedProject)
+              )?.name ||
+              "All Projects";
+
+    // Load dropdown information from shared store (skip network when fresh)
     useEffect(() => {
         const loadDropdownData = async () => {
             try {
                 const [
-                    projectsResponse,
-                    statusesResponse,
-                    prioritiesResponse,
-                    employeesResponse,
+                    projectList,
+                    statusList,
+                    priorityList,
+                    employeeList,
                 ] = await Promise.all([
-                    getProjects(),
-                    getStatuses(),
-                    getPriorities(),
-                    getEmployees(),
+                    workspaceStore.loadProjects(),
+                    workspaceStore.loadStatuses(),
+                    workspaceStore.loadPriorities(),
+                    workspaceStore.loadEmployees(),
                 ]);
 
-                const projectList = projectsResponse?.data || [];
+                const safeProjects = Array.isArray(projectList) ? projectList : [];
 
-                setProjects(projectList);
-                setTicketStatuses(statusesResponse?.data || []);
-                setPriorities(prioritiesResponse?.data || []);
-                setEmployees(employeesResponse?.data || []);
-
-                if (projectList.length > 0) {
-                    setSelectedProject(projectList[0].project_id);
-                }
+                setProjects(safeProjects);
+                setTicketStatuses(Array.isArray(statusList) ? statusList : []);
+                setPriorities(Array.isArray(priorityList) ? priorityList : []);
+                setEmployees(Array.isArray(employeeList) ? employeeList : []);
             } catch (err) {
                 console.error("Error loading dropdown data:", err);
                 setError("Unable to load project information.");
@@ -570,43 +647,242 @@ function WorkItems({ onCountsChange }) {
         loadDropdownData();
     }, []);
 
-    // Load Stories and Tasks
-    const loadWorkItems = useCallback(async () => {
-        if (!selectedProject) {
-            setStories([]);
-            setTasks([]);
-            return;
-        }
+    // Load Stories and Tasks (all projects by default, or filtered by selected project)
+    const loadWorkItems = useCallback(
+        async ({
+            projectId = selectedProject,
+            force = false,
+            silent = false,
+        } = {}) => {
+            try {
+                if (!silent) setLoading(true);
+                setError("");
 
-        try {
-            setLoading(true);
-            setError("");
+                const isAll = !projectId || projectId === ALL_PROJECTS;
+                const items = isAll
+                    ? await workspaceStore.loadTickets({ force })
+                    : await workspaceStore.loadWorkItems(projectId, { force });
 
-            const response = await getWorkItems(selectedProject);
-            const items = response?.data || [];
+                // Ignore stale responses if the user switched projects mid-request
+                if (
+                    activeProjectRef.current &&
+                    String(activeProjectRef.current) !== String(projectId || ALL_PROJECTS)
+                ) {
+                    return;
+                }
 
-            setStories(
-                items.filter(
-                    (item) => item.ticket_type?.toUpperCase() === "STORY"
-                )
-            );
+                const serverList = Array.isArray(items) ? items : [];
+                const now = Date.now();
+                const pendingKey = isAll ? ALL_PROJECTS : String(projectId);
+                const pending = (
+                    recentlyCreatedRef.current.get(pendingKey) || []
+                ).filter((entry) => now - entry.createdAtMs < 30_000);
 
-            setTasks(
-                items.filter(
-                    (item) => item.ticket_type?.toUpperCase() === "TASK"
-                )
-            );
-        } catch (err) {
-            console.error("Error loading Stories and Tasks:", err);
-            setError("Unable to load Stories and Tasks.");
-        } finally {
-            setLoading(false);
-        }
-    }, [selectedProject]);
+                // Keep any just-created items that haven't surfaced from the backend yet
+                const remainingPending = pending.filter(
+                    ({ item }) =>
+                        !serverList.some(
+                            (s) =>
+                                (itemIdOf(s) != null &&
+                                    itemIdOf(item) != null &&
+                                    String(itemIdOf(s)) === String(itemIdOf(item))) ||
+                                (s?.title &&
+                                    item?.title &&
+                                    s.title === item.title &&
+                                    itemTypeOf(s) === itemTypeOf(item))
+                        )
+                );
+
+                if (remainingPending.length > 0) {
+                    recentlyCreatedRef.current.set(
+                        pendingKey,
+                        remainingPending
+                    );
+                } else {
+                    recentlyCreatedRef.current.delete(pendingKey);
+                }
+
+                const mergedList = [
+                    ...remainingPending.map((entry) => entry.item),
+                    ...serverList,
+                ];
+
+                setStories(
+                    sortNewestFirst(
+                        mergedList.filter((item) => itemTypeOf(item) === "STORY")
+                    )
+                );
+                setTasks(
+                    mergedList.filter((item) => itemTypeOf(item) === "TASK")
+                );
+            } catch (err) {
+                console.error("Error loading Stories and Tasks:", err);
+                setError("Unable to load Stories and Tasks.");
+            } finally {
+                setLoading(false);
+            }
+        },
+        [selectedProject]
+    );
 
     useEffect(() => {
-        loadWorkItems();
-    }, [loadWorkItems]);
+        const isAll = !selectedProject || selectedProject === ALL_PROJECTS;
+        const snap = isAll
+            ? workspaceStore.getSnapshot("tickets")
+            : workspaceStore.getWorkItemsSnapshot(selectedProject);
+        const pendingKey = isAll ? ALL_PROJECTS : String(selectedProject);
+        const hasPending =
+            (recentlyCreatedRef.current.get(pendingKey)?.length || 0) > 0;
+        const id = setTimeout(() => {
+            void loadWorkItems({
+                projectId: selectedProject,
+                silent: Boolean(snap) || hasPending,
+            });
+        }, 0);
+        return () => clearTimeout(id);
+    }, [selectedProject, loadWorkItems]);
+
+    const handleWorkItemCreated = useCallback(
+        async (createdItem) => {
+            const targetProjectId =
+                createdItem?.project_id ||
+                createdItem?.project?.project_id ||
+                (selectedProject !== ALL_PROJECTS ? selectedProject : "");
+
+            const type = itemTypeOf(createdItem);
+
+            // Resolve display names for status/priority/assignee/project for immediate render
+            const matchedStatus = ticketStatuses.find(
+                (s) => String(s.status_id || s.id) === String(createdItem?.status_id)
+            );
+            const matchedPriority = priorities.find(
+                (p) =>
+                    String(p.priority_id || p.id) ===
+                    String(createdItem?.priority_id)
+            );
+            const matchedEmployee = employees.find(
+                (e) =>
+                    String(e.employee_id || e.user_id || e.id) ===
+                    String(createdItem?.assigned_to)
+            );
+            const matchedProject = projects.find(
+                (p) =>
+                    String(p.project_id ?? p.id) === String(targetProjectId)
+            );
+
+            const hydratedItem = createdItem
+                ? {
+                    ...createdItem,
+                    ticket_id:
+                        createdItem.ticket_id ??
+                        createdItem.id ??
+                        `temp-${Date.now()}`,
+                    project_id: targetProjectId || createdItem.project_id,
+                    project_name:
+                        createdItem.project_name ||
+                        createdItem.project?.name ||
+                        matchedProject?.project_name ||
+                        matchedProject?.name ||
+                        undefined,
+                    created_at:
+                        createdItem.created_at || new Date().toISOString(),
+                    status:
+                        createdItem.status ||
+                        (matchedStatus
+                            ? { name: matchedStatus.status_name || matchedStatus.name }
+                            : undefined),
+                    priority:
+                        createdItem.priority ||
+                        (matchedPriority
+                            ? {
+                                name:
+                                    matchedPriority.priority_name ||
+                                    matchedPriority.name,
+                            }
+                            : undefined),
+                    assignee_name:
+                        createdItem.assignee_name ||
+                        createdItem.assigned_to_name ||
+                        matchedEmployee?.name ||
+                        matchedEmployee?.full_name ||
+                        undefined,
+                }
+                : null;
+
+            const isAllView = selectedProject === ALL_PROJECTS;
+            const matchesCurrentFilter =
+                isAllView ||
+                !targetProjectId ||
+                String(targetProjectId) === String(selectedProject);
+
+            if (hydratedItem) {
+                const pendingEntry = { item: hydratedItem, createdAtMs: Date.now() };
+                // Record for both All Projects view and the specific project view
+                recentlyCreatedRef.current.set(ALL_PROJECTS, [
+                    pendingEntry,
+                    ...(recentlyCreatedRef.current.get(ALL_PROJECTS) || []),
+                ]);
+                if (targetProjectId) {
+                    const key = String(targetProjectId);
+                    recentlyCreatedRef.current.set(key, [
+                        pendingEntry,
+                        ...(recentlyCreatedRef.current.get(key) || []),
+                    ]);
+                }
+            }
+
+            if (!matchesCurrentFilter && targetProjectId) {
+                activeProjectRef.current = targetProjectId;
+                setSelectedProject(targetProjectId);
+            }
+
+            if (hydratedItem) {
+                if (type === "STORY") {
+                    setStories((prev) => {
+                        const base = !matchesCurrentFilter ? [] : prev;
+                        const exists = base.some(
+                            (s) =>
+                                String(itemIdOf(s)) ===
+                                String(hydratedItem.ticket_id)
+                        );
+                        return exists ? base : [hydratedItem, ...base];
+                    });
+                } else if (type === "TASK") {
+                    setTasks((prev) => {
+                        const base = !matchesCurrentFilter ? [] : prev;
+                        const exists = base.some(
+                            (t) =>
+                                String(itemIdOf(t)) ===
+                                String(hydratedItem.ticket_id)
+                        );
+                        return exists ? base : [hydratedItem, ...base];
+                    });
+                }
+            }
+
+            workspaceStore.invalidate(["tickets", "workItems", "dashboard"]);
+            clearAxiosGetCache();
+            onWorkItemsChanged?.();
+
+            const reloadId = isAllView
+                ? ALL_PROJECTS
+                : targetProjectId || selectedProject;
+            await loadWorkItems({
+                projectId: reloadId,
+                force: true,
+                silent: true,
+            });
+        },
+        [
+            selectedProject,
+            projects,
+            ticketStatuses,
+            priorities,
+            employees,
+            loadWorkItems,
+            onWorkItemsChanged,
+        ]
+    );
 
     // Send counts to TicketsPage summary cards
     useEffect(() => {
@@ -629,19 +905,37 @@ function WorkItems({ onCountsChange }) {
         (task) => !task.parent_ticket_id
     );
 
-    const handleAddChildTask = (storyId) => {
-        setSelectedParentStoryId(storyId);
+    const getProjectLabel = (item) => {
+        const direct =
+            item?.project?.project_name ||
+            item?.project?.name ||
+            item?.project_name;
+        if (direct) return direct;
+        const pid = itemProjectIdOf(item);
+        const found = projects.find(
+            (p) => String(p.project_id ?? p.id) === String(pid)
+        );
+        return found?.project_name || found?.name || "";
+    };
+
+    const handleAddChildTask = (story) => {
+        setSelectedParentStoryId(itemIdOf(story));
+        setTaskModalProjectId(itemProjectIdOf(story));
         setShowTaskModal(true);
     };
 
     const handleCreateTask = () => {
         setSelectedParentStoryId("");
+        setTaskModalProjectId(
+            selectedProject === ALL_PROJECTS ? "" : selectedProject
+        );
         setShowTaskModal(true);
     };
 
     const handleCloseTaskModal = () => {
         setShowTaskModal(false);
         setSelectedParentStoryId("");
+        setTaskModalProjectId("");
     };
 
     return (
@@ -659,7 +953,7 @@ function WorkItems({ onCountsChange }) {
                     </p>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                     <button
                         onClick={() => setShowStoryModal(true)}
                         className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500"
@@ -678,67 +972,112 @@ function WorkItems({ onCountsChange }) {
                 </div>
             </div>
 
-            {/* Combined Summary + Project Filter */}
-            <section className="flex flex-col justify-between gap-4 rounded-xl border border-[#263650] bg-[#101a2d] px-4 py-4 sm:flex-row sm:items-center sm:px-5">
-
-                {/* Counts on the left */}
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-                    <div className="flex items-center gap-2">
-                        <span className="text-sm text-slate-400">
-                            Stories
-                        </span>
-                        <span className="text-sm font-bold text-purple-300">
-                            {stories.length}
-                        </span>
-                    </div>
-
-                    <div className="hidden h-5 w-px bg-[#34445f] sm:block" />
-
-                    <div className="flex items-center gap-2">
-                        <span className="text-sm text-slate-400">
-                            Tasks
-                        </span>
-                        <span className="text-sm font-bold text-blue-300">
-                            {tasks.length}
-                        </span>
-                    </div>
-
-                    <div className="hidden h-5 w-px bg-[#34445f] sm:block" />
-
-                    <div className="flex items-center gap-2">
-                        <span className="text-sm text-slate-400">
-                            Employees
-                        </span>
-                        <span className="text-sm font-bold text-emerald-300">
-                            {employees.length}
-                        </span>
-                    </div>
-                </div>
-
-                {/* Project filter on the right */}
-                <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:min-w-[230px]">
-                    <label className="text-xs font-semibold text-slate-400">
+            {/* Standalone Project Filter (right-aligned, downward dropdown) */}
+            <div className="flex justify-end">
+                <div
+                    ref={projectDropdownRef}
+                    className="relative w-full sm:w-fit sm:min-w-[260px]"
+                >
+                    <label
+                        id="work-items-project-label"
+                        className="mb-1.5 block text-xs font-semibold text-slate-400"
+                    >
                         Select Project
                     </label>
 
-                    <select
-                        value={selectedProject}
-                        onChange={(e) => setSelectedProject(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none transition focus:border-blue-500"
+                    <button
+                        type="button"
+                        aria-haspopup="listbox"
+                        aria-expanded={projectDropdownOpen}
+                        aria-labelledby="work-items-project-label"
+                        onClick={() =>
+                            setProjectDropdownOpen((prev) => !prev)
+                        }
+                        className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-left text-sm text-slate-200 outline-none transition hover:border-blue-500/50 focus:border-blue-500"
                     >
-                        <option value="">Select a project</option>
+                        <span className="truncate">{selectedProjectLabel}</span>
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="16"
+                            height="16"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                            className={`shrink-0 text-slate-400 transition-transform ${
+                                projectDropdownOpen ? "rotate-180" : ""
+                            }`}
+                        >
+                            <path d="m6 9 6 6 6-6" />
+                        </svg>
+                    </button>
 
-                        {projects.map((project) => (
-                            <option
-                                key={project.project_id}
-                                value={project.project_id}
-                            >
-                                {project.project_name || project.name}
-                            </option>
-                        ))}
-                    </select>
+                    {projectDropdownOpen && (
+                        <ul
+                            role="listbox"
+                            aria-labelledby="work-items-project-label"
+                            className="absolute right-0 top-full z-30 mt-1.5 w-full rounded-xl border border-[#2a3b57] bg-[#0f192d] py-1 shadow-2xl shadow-black/50"
+                        >
+                            <li>
+                                <button
+                                    type="button"
+                                    role="option"
+                                    aria-selected={
+                                        selectedProject === ALL_PROJECTS
+                                    }
+                                    onClick={() => {
+                                        setSelectedProject(ALL_PROJECTS);
+                                        setProjectDropdownOpen(false);
+                                    }}
+                                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm transition ${
+                                        selectedProject === ALL_PROJECTS
+                                            ? "bg-blue-600/20 font-semibold text-blue-300"
+                                            : "text-slate-200 hover:bg-[#192642]"
+                                    }`}
+                                >
+                                    <span className="truncate">
+                                        All Projects
+                                    </span>
+                                </button>
+                            </li>
+
+                            {projects.map((project) => {
+                                const id = project.project_id;
+                                const label =
+                                    project.project_name || project.name;
+                                const isSelected =
+                                    String(selectedProject) === String(id);
+
+                                return (
+                                    <li key={id}>
+                                        <button
+                                            type="button"
+                                            role="option"
+                                            aria-selected={isSelected}
+                                            onClick={() => {
+                                                setSelectedProject(String(id));
+                                                setProjectDropdownOpen(false);
+                                            }}
+                                            className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm transition ${
+                                                isSelected
+                                                    ? "bg-blue-600/20 font-semibold text-blue-300"
+                                                    : "text-slate-200 hover:bg-[#192642]"
+                                            }`}
+                                        >
+                                            <span className="truncate">
+                                                {label}
+                                            </span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
                 </div>
-            </section>
+            </div>
 
             {/* Error */}
             {error && (
@@ -803,9 +1142,15 @@ function WorkItems({ onCountsChange }) {
                                                     STORY
                                                 </span>
 
-                                                <span className="text-[11px] text-slate-500">
+                                                <span className="break-all text-[11px] text-slate-500">
                                                     #{story.ticket_id}
                                                 </span>
+
+                                                {getProjectLabel(story) && (
+                                                    <span className="rounded-md border border-[#2a3b57] bg-[#0c1628] px-2 py-0.5 text-[10px] text-slate-400">
+                                                        {getProjectLabel(story)}
+                                                    </span>
+                                                )}
                                             </div>
 
                                             <h4 className="break-words text-base font-semibold text-white">
@@ -844,7 +1189,7 @@ function WorkItems({ onCountsChange }) {
                                             <button
                                                 type="button"
                                                 onClick={() =>
-                                                    handleAddChildTask(story.ticket_id)
+                                                    handleAddChildTask(story)
                                                 }
                                                 className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-semibold text-blue-300 transition hover:border-blue-400 hover:bg-blue-500/20"
                                             >
@@ -875,7 +1220,7 @@ function WorkItems({ onCountsChange }) {
 
                                                             <div className="min-w-0">
                                                                 <div className="mb-1 flex flex-wrap items-center gap-2">
-                                                                    <span className="text-[10px] text-slate-500">
+                                                                    <span className="break-all text-[10px] text-slate-500">
                                                                         #{task.ticket_id}
                                                                     </span>
 
@@ -956,7 +1301,7 @@ function WorkItems({ onCountsChange }) {
                                         TASK
                                     </span>
 
-                                    <span className="text-[10px] text-slate-500">
+                                    <span className="break-all text-[10px] text-slate-500">
                                         #{task.ticket_id}
                                     </span>
                                 </div>
@@ -993,8 +1338,11 @@ function WorkItems({ onCountsChange }) {
                     projects={projects}
                     statuses={ticketStatuses}
                     priorities={priorities}
+                    selectedProject={
+                        selectedProject === ALL_PROJECTS ? "" : selectedProject
+                    }
                     onClose={() => setShowStoryModal(false)}
-                    onCreated={loadWorkItems}
+                    onCreated={handleWorkItemCreated}
                 />
             )}
 
@@ -1006,10 +1354,13 @@ function WorkItems({ onCountsChange }) {
                     statuses={ticketStatuses}
                     priorities={priorities}
                     employees={employees}
-                    selectedProject={selectedProject}
+                    selectedProject={
+                        taskModalProjectId ||
+                        (selectedProject === ALL_PROJECTS ? "" : selectedProject)
+                    }
                     initialParentStoryId={selectedParentStoryId}
                     onClose={handleCloseTaskModal}
-                    onCreated={loadWorkItems}
+                    onCreated={handleWorkItemCreated}
                 />
             )}
         </div>
