@@ -1,5 +1,7 @@
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { tokenStorage } from "../utils/tokenStorage";
+import { workspaceStore } from "../services/workspaceStore";
+import { prefetchRouteChunk } from "../routes/pageLoaders";
 
 const mainItems = [
   { label: "Overview", icon: "▦", path: "/dashboard" },
@@ -113,7 +115,13 @@ export default function Sidebar({
   const navigate = useNavigate();
   const account = getAccount();
 
+  const prefetchRoute = (path) => {
+    prefetchRouteChunk(path);
+    workspaceStore.prefetchForRoute(path);
+  };
+
   const handleLogout = () => {
+    workspaceStore.clear();
     tokenStorage.clearSession?.();
 
     localStorage.removeItem("token");
@@ -131,8 +139,8 @@ export default function Sidebar({
 
   return (
     <aside
-      className={`flex h-screen w-56 flex-col overflow-y-auto border-r border-[#202943] bg-[#0c1427] px-4 py-5 text-white ${
-        mobile ? "w-full" : "w-56"
+      className={`flex flex-col overflow-y-auto border-r border-[#202943] bg-[#0c1427] px-4 py-5 text-white ${
+        mobile ? "h-full min-h-dvh w-full" : "h-screen w-56"
       }`}
     >
       {/* Brand */}
@@ -140,6 +148,8 @@ export default function Sidebar({
         <Link
           to="/dashboard"
           onClick={onNavigate}
+          onMouseEnter={() => prefetchRoute("/dashboard")}
+          onFocus={() => prefetchRoute("/dashboard")}
           className="flex items-center gap-2.5 px-1"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#6482ff] to-[#4558df] text-lg font-bold">
@@ -176,6 +186,8 @@ export default function Sidebar({
             to={item.path}
             end={item.path === "/dashboard"}
             onClick={onNavigate}
+            onMouseEnter={() => prefetchRoute(item.path)}
+            onFocus={() => prefetchRoute(item.path)}
             className={linkClasses}
           >
             <span className="w-4 shrink-0 text-center text-base">
@@ -196,6 +208,8 @@ export default function Sidebar({
         <NavLink
           to="/preferences"
           onClick={onNavigate}
+          onMouseEnter={() => prefetchRoute("/preferences")}
+          onFocus={() => prefetchRoute("/preferences")}
           className={linkClasses}
         >
           <span className="w-4 shrink-0 text-center">⚙</span>
@@ -205,6 +219,8 @@ export default function Sidebar({
         <NavLink
           to="/profile"
           onClick={onNavigate}
+          onMouseEnter={() => prefetchRoute("/profile")}
+          onFocus={() => prefetchRoute("/profile")}
           className={linkClasses}
         >
           <span className="w-4 shrink-0 text-center">♙</span>
@@ -217,6 +233,8 @@ export default function Sidebar({
         <Link
           to="/profile"
           onClick={onNavigate}
+          onMouseEnter={() => prefetchRoute("/profile")}
+          onFocus={() => prefetchRoute("/profile")}
           title={`${account.name} · ${account.designation}`}
           className="mb-4 flex items-center gap-3 rounded-lg border-t border-[#202943] px-1 pt-4 transition hover:opacity-90"
         >

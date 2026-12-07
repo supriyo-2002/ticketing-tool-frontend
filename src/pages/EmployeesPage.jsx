@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  getEmployees,
   deactivateEmployee,
   activateEmployee,
 } from "../api/employees";
 import { tokenStorage } from "../utils/tokenStorage";
+import { workspaceStore } from "../services/workspaceStore";
+import { clearAxiosGetCache } from "../api/axiosInstance";
 
 const USER_KEY = "user";
 
@@ -100,8 +101,11 @@ function StatusPill({ active }) {
 }
 
 export default function EmployeesPage() {
-  const [employees, setEmployees] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const initialSnap = workspaceStore.getSnapshot("employees");
+  const [employees, setEmployees] = useState(() =>
+    Array.isArray(initialSnap?.data) ? initialSnap.data : []
+  );
+  const [loading, setLoading] = useState(() => !initialSnap);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -116,29 +120,38 @@ export default function EmployeesPage() {
   const currentUserId = getCurrentUserId();
 
   // Load employees
-  const loadEmployees = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  const loadEmployees = useCallback(
+    async ({ force = false, silent = false } = {}) => {
+      await Promise.resolve();
+      if (!silent) setLoading(true);
+      setError("");
 
-    try {
-      // getEmployees returns { success, message, count, data: [...] }
-      const res = await getEmployees();
-      setEmployees(Array.isArray(res?.data) ? res.data : []);
-    } catch (err) {
-      console.error("Load employees error:", err);
+      try {
+        const list = await workspaceStore.loadEmployees({ force });
+        setEmployees(Array.isArray(list) ? list : []);
+      } catch (err) {
+        console.error("Load employees error:", err);
 
-      setError(
-        err.response?.data?.message ||
-          err.message ||
-          "Unable to load employees."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+        setError(
+          err.response?.data?.message ||
+            err.message ||
+            "Unable to load employees."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    loadEmployees();
+    const snap = workspaceStore.getSnapshot("employees");
+    if (!snap || snap.isStale) {
+      const id = setTimeout(() => {
+        void loadEmployees({ silent: Boolean(snap) });
+      }, 0);
+      return () => clearTimeout(id);
+    }
   }, [loadEmployees]);
 
   const isActive = (employee) =>
@@ -212,7 +225,9 @@ export default function EmployeesPage() {
         } successfully.`
       );
 
-      await loadEmployees();
+      workspaceStore.invalidate(["employees", "dashboard"]);
+      clearAxiosGetCache();
+      await loadEmployees({ force: true, silent: true });
     } catch (err) {
       console.error(`${action} error:`, err);
 

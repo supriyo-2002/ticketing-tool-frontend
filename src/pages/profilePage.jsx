@@ -1,20 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { tokenStorage } from "../utils/tokenStorage";
+import { workspaceStore } from "../services/workspaceStore";
 
 /* =========================
    API CONFIG
 ========================= */
-
-// Base URL of the backend, read from .env (trailing slashes removed).
-const API = (
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_URL ||
-  ""
-).replace(/\/+$/, "");
-
-const PROJECTS_PATH = "/api/projects";
-const EMPLOYEES_PATH = "/api/employees";
 
 // Current user's profile endpoint (returns organization_name, organization_id, created_at...).
 const PROFILE_PATH = "/api/profile";
@@ -122,47 +113,48 @@ function getStoredUser() {
   };
 }
 
-// GET helper: adds the token and throws an Error with a readable message.
-// err.status === 401 means the session expired.
-async function apiGet(path) {
-  const token = tokenStorage.getAccessToken();
-  const res = await fetch(`${API}${path}`, {
-    headers: {
-      Accept: "application/json",
-      ...(token && { Authorization: `Bearer ${token}` }),
-    },
-  });
-
-  const body = await res.json().catch(() => ({}));
-
-  if (res.status === 401) {
-    const err = new Error("Session expired. Please sign in again.");
-    err.status = 401;
-    throw err;
-  }
-
-  if (!res.ok || body.success === false) {
-    throw new Error(body.message || `Request failed (HTTP ${res.status}).`);
-  }
-
-  return body;
-}
-
 /* =========================
    PAGE
 ========================= */
 
 export default function ProfilePage() {
   const navigate = useNavigate();
-  const user = useMemo(getStoredUser, []);
+  const user = useMemo(() => getStoredUser(), []);
 
-  const [projects, setProjects] = useState(null); // null = still loading
+  const initialProjectsSnap = workspaceStore.getSnapshot("projects");
+  const initialProfileSnap = workspaceStore.getSnapshot("profile");
+
+  const [projects, setProjects] = useState(() => {
+    if (!Array.isArray(initialProjectsSnap?.data)) return null;
+    return initialProjectsSnap.data.map((p) => ({
+      id: p.project_id ?? p.id,
+      name: p.name ?? p.project_name ?? "Untitled project",
+      date: p.created_at ?? p.createdAt,
+      members: list(p.members ?? p.project_members ?? p.member_ids),
+    }));
+  }); // null = still loading
   const [error, setError] = useState("");
   // Profile details found outside the saved login data.
-  const [extras, setExtras] = useState({ org: "", since: null, orgId: "", userId: "" });
+  const [extras, setExtras] = useState(() => {
+    const raw =
+      initialProfileSnap?.data?.data?.user ??
+      initialProfileSnap?.data?.data ??
+      initialProfileSnap?.data?.user ??
+      initialProfileSnap?.data;
+    if (!raw || typeof raw !== "object") {
+      return { org: "", since: null, orgId: "", userId: "" };
+    }
+    return {
+      org: orgNameOf(raw),
+      since: sinceOf(raw),
+      orgId: orgIdOf(raw),
+      userId: raw.user_id ?? raw.id ?? "",
+    };
+  });
   const [copied, setCopied] = useState(""); // label of the ID that was just copied
 
   const logout = useCallback(() => {
+    workspaceStore.clear();
     tokenStorage.clearSession();
     navigate("/", { replace: true });
   }, [navigate]);
@@ -186,21 +178,25 @@ export default function ProfilePage() {
 
   useEffect(() => {
     // Extra lookups are best effort: only an expired session matters.
+    const isUnauthorized = (e) =>
+      e?.status === 401 || e?.response?.status === 401;
+
     const onExtraError = (e) => {
-      if (e.status === 401) logout();
+      if (isUnauthorized(e)) logout();
     };
 
     // 1) Projects (shown in the "My projects" card).
-    apiGet(PROJECTS_PATH)
-      .then((body) => {
-        const raw = list(body);
+    workspaceStore
+      .loadProjects()
+      .then((raw) => {
+        const listData = Array.isArray(raw) ? raw : list(raw);
 
         // Some APIs include the organization name on each project.
-        const orgFromProjects = raw.map(orgNameOf).find(Boolean);
+        const orgFromProjects = listData.map(orgNameOf).find(Boolean);
         if (orgFromProjects) addExtras({ org: orgFromProjects });
 
         setProjects(
-          raw.map((p) => ({
+          listData.map((p) => ({
             id: p.project_id ?? p.id,
             name: p.name ?? p.project_name ?? "Untitled project",
             date: p.created_at ?? p.createdAt,
@@ -209,15 +205,17 @@ export default function ProfilePage() {
         );
       })
       .catch((e) => {
-        if (e.status === 401) return logout();
-        setError(e.message);
+        if (isUnauthorized(e)) return logout();
+        setError(e?.response?.data?.message || e.message);
       });
 
     // 2) The current user's own profile (source of truth, so it overrides).
     if (PROFILE_PATH) {
-      apiGet(PROFILE_PATH)
+      workspaceStore
+        .loadProfile()
         .then((body) => {
-          const raw = body.data?.user ?? body.data ?? body.user ?? body;
+          const raw = body?.data?.user ?? body?.data ?? body?.user ?? body;
+          if (!raw) return;
           addExtras(
             {
               org: orgNameOf(raw),
@@ -232,9 +230,10 @@ export default function ProfilePage() {
     }
 
     // 3) The employees list: find this user's record (it may hold the join date).
-    apiGet(EMPLOYEES_PATH)
-      .then((body) => {
-        const mine = list(body).find(
+    workspaceStore
+      .loadEmployees()
+      .then((empList) => {
+        const mine = (Array.isArray(empList) ? empList : list(empList)).find(
           (e) =>
             String(e.user_id ?? e.id ?? e.profile_id ?? e.user?.id) === String(user.id) ||
             (user.email &&

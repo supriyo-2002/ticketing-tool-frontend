@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { tokenStorage } from "../utils/tokenStorage";
+import { workspaceStore } from "../services/workspaceStore";
+import { clearAxiosGetCache } from "../api/axiosInstance";
 
 /* =========================
    API CONFIG
@@ -13,7 +15,6 @@ const API = (
 ).replace(/\/+$/, "");
 
 const INVITE_PATH = "/api/auth/invite";
-const INVITES_LIST_PATH = "/api/auth/invitations";
 
 const inviteItemPath = (id) =>
   `${INVITE_PATH}/${encodeURIComponent(id)}`;
@@ -825,10 +826,21 @@ function Field({ label, children }) {
 export default function InvitesPage() {
   const navigate = useNavigate();
   const isAdmin = useMemo(() => currentRole() === "ADMIN", []);
+  const initialInvitesSnap = isAdmin
+    ? workspaceStore.getSnapshot("invites")
+    : null;
 
   // DATA
-  const [invites, setInvites] = useState([]);
-  const [loading, setLoading] = useState(isAdmin);
+  const [invites, setInvites] = useState(() =>
+    initialInvitesSnap?.data
+      ? findList(initialInvitesSnap.data)
+          .map(toInvite)
+          .filter((i) => i.email)
+      : []
+  );
+  const [loading, setLoading] = useState(
+    () => isAdmin && !initialInvitesSnap
+  );
   const [loadError, setLoadError] = useState("");
 
   // INVITATION FORM
@@ -853,6 +865,7 @@ export default function InvitesPage() {
   const [search, setSearch] = useState("");
 
   const handleExpired = useCallback(() => {
+    workspaceStore.clear();
     tokenStorage.clearSession?.();
     navigate("/", { replace: true });
   }, [navigate]);
@@ -868,15 +881,16 @@ export default function InvitesPage() {
   /* LOAD INVITATIONS */
 
   const loadInvites = useCallback(
-    async ({ silent = false } = {}) => {
+    async ({ silent = false, force = false } = {}) => {
       if (!isAdmin) return;
 
+      await Promise.resolve();
       if (!silent) setLoading(true);
 
       setLoadError("");
 
       try {
-        const body = await request(INVITES_LIST_PATH);
+        const body = await workspaceStore.loadInvites({ force });
 
         setInvites(
           findList(body)
@@ -884,10 +898,14 @@ export default function InvitesPage() {
             .filter((i) => i.email)
         );
       } catch (err) {
-        if (err.status === 401) return handleExpired();
+        if (err.status === 401 || err.response?.status === 401) {
+          return handleExpired();
+        }
 
         setLoadError(
-          err.message || "Could not load invitations."
+          err.response?.data?.message ||
+            err.message ||
+            "Could not load invitations."
         );
       } finally {
         setLoading(false);
@@ -897,8 +915,15 @@ export default function InvitesPage() {
   );
 
   useEffect(() => {
-    loadInvites();
-  }, [loadInvites]);
+    if (!isAdmin) return;
+    const snap = workspaceStore.getSnapshot("invites");
+    if (!snap || snap.isStale) {
+      const id = setTimeout(() => {
+        void loadInvites({ silent: Boolean(snap) });
+      }, 0);
+      return () => clearTimeout(id);
+    }
+  }, [isAdmin, loadInvites]);
 
   /* SEND INVITATION */
 
@@ -951,7 +976,9 @@ export default function InvitesPage() {
       setShowForm(false);
       setEmail("");
 
-      await loadInvites({ silent: true });
+      workspaceStore.invalidate(["invites"]);
+      clearAxiosGetCache();
+      await loadInvites({ silent: true, force: true });
     } catch (err) {
       if (err.status === 401) return handleExpired();
 
@@ -1083,7 +1110,9 @@ const confirmDelete = async (invite) => {
     );
 
     // Refresh invitation list
-    await loadInvites({ silent: true });
+    workspaceStore.invalidate(["invites"]);
+    clearAxiosGetCache();
+    await loadInvites({ silent: true, force: true });
 
   } catch (err) {
     console.error("Delete invitation error:", err);
@@ -1295,7 +1324,7 @@ const confirmDelete = async (invite) => {
 
           <button
             type="button"
-            onClick={() => loadInvites()}
+            onClick={() => loadInvites({ force: true })}
             className="rounded-lg border border-rose-400/40 px-3 py-1.5 font-semibold hover:bg-rose-500/10"
           >
             Try again

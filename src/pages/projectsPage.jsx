@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { tokenStorage } from "../utils/tokenStorage";
 import Skeleton from "../components/Skeleton";
-import { getProjectStatuses } from "../api/projectStatus";
 import { workspaceStore } from "../services/workspaceStore";
 import { clearAxiosGetCache } from "../api/axiosInstance";
 
@@ -271,7 +270,7 @@ function Modal({ title, subtitle, onClose, children, wide = false }) {
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <button
         type="button"
         aria-label="Close dialog"
@@ -282,20 +281,20 @@ function Modal({ title, subtitle, onClose, children, wide = false }) {
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative max-h-[90vh] w-full overflow-y-auto rounded-xl border border-[#263653] bg-[#0b1427] p-5 shadow-2xl sm:p-6 ${
+        className={`relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-[#263653] bg-[#0b1427] p-5 shadow-2xl sm:rounded-xl sm:p-6 ${
           wide ? "max-w-2xl" : "max-w-md"
         }`}
       >
         <div className="mb-5 flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold text-white">{title}</h2>
+          <div className="min-w-0">
+            <h2 className="break-words text-lg font-semibold text-white">{title}</h2>
 
             {subtitle && (
-              <p className="mt-1 text-xs text-slate-400">{subtitle}</p>
+              <p className="mt-1 break-all text-xs text-slate-400">{subtitle}</p>
             )}
           </div>
 
-          <button type="button" onClick={onClose} className={iconBtn}>
+          <button type="button" onClick={onClose} className={`${iconBtn} shrink-0`}>
             ✕
           </button>
         </div>
@@ -509,18 +508,37 @@ export default function Projects() {
   const me = useMemo(() => currentUser(), []);
   const isAdmin = me?.role === "ADMIN";
 
+  const initialProjectsSnap = workspaceStore.getSnapshot("projects");
+  const initialEmployeesSnap = workspaceStore.getSnapshot("employees");
+  const initialStatusesSnap = workspaceStore.getSnapshot("projectStatuses");
+
   // Raw API projects. The display list ("projects") is derived below.
-  const [rawProjects, setRawProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [rawProjects, setRawProjects] = useState(() =>
+    Array.isArray(initialProjectsSnap?.data) ? initialProjectsSnap.data : []
+  );
+  const [loading, setLoading] = useState(() => !initialProjectsSnap);
   const [loadError, setLoadError] = useState("");
 
-  const [employees, setEmployees] = useState([]);
-  const [employeesLoading, setEmployeesLoading] = useState(true);
+  const [employees, setEmployees] = useState(() => {
+    if (!Array.isArray(initialEmployeesSnap?.data)) return [];
+    const orgId = me?.orgId;
+    return initialEmployeesSnap.data
+      .map(toEmployee)
+      .filter((e) => e.id)
+      .filter((e) => !orgId || !e.orgId || String(e.orgId) === String(orgId));
+  });
+  const [employeesLoading, setEmployeesLoading] = useState(
+    () => !initialEmployeesSnap
+  );
   const [employeesError, setEmployeesError] = useState("");
 
   /* STATUS API STATE */
-  const [statuses, setStatuses] = useState([]);
-  const [statusesLoading, setStatusesLoading] = useState(true);
+  const [statuses, setStatuses] = useState(() =>
+    Array.isArray(initialStatusesSnap?.data) ? initialStatusesSnap.data : []
+  );
+  const [statusesLoading, setStatusesLoading] = useState(
+    () => !initialStatusesSnap
+  );
   const [statusesError, setStatusesError] = useState("");
 
   // Projects with status names resolved. Updates automatically when either
@@ -544,54 +562,68 @@ export default function Projects() {
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [statusId, setStatusId] = useState("");
+  const [statusId, setStatusId] = useState(() => {
+    const list = Array.isArray(initialStatusesSnap?.data)
+      ? initialStatusesSnap.data
+      : [];
+    const active = list.find(
+      (item) => normalizeKey(item.name) === "active"
+    );
+    return active?.status_id || list[0]?.status_id || "";
+  });
   const [selectedIds, setSelectedIds] = useState([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
   const handleExpired = useCallback(() => {
+    workspaceStore.clear();
     tokenStorage.clearSession();
     navigate("/", { replace: true });
   }, [navigate]);
 
   /* ---------- LOAD PROJECT STATUSES ---------- */
 
-  const loadStatuses = useCallback(async () => {
-    setStatusesLoading(true);
-    setStatusesError("");
+  const loadStatuses = useCallback(
+    async ({ force = false, silent = false } = {}) => {
+      await Promise.resolve();
+      if (!silent) setStatusesLoading(true);
+      setStatusesError("");
 
-    try {
-      const data = await getProjectStatuses();
+      try {
+        const data = await workspaceStore.loadProjectStatuses({ force });
 
-      setStatuses(data);
+        setStatuses(data);
 
-      setStatusId((current) => {
-        if (current && data.some((item) => item.status_id === current)) {
-          return current;
-        }
+        setStatusId((current) => {
+          if (current && data.some((item) => item.status_id === current)) {
+            return current;
+          }
 
-        const active = data.find(
-          (item) => normalizeKey(item.name) === "active"
-        );
+          const active = data.find(
+            (item) => normalizeKey(item.name) === "active"
+          );
 
-        return active?.status_id || data[0]?.status_id || "";
-      });
+          return active?.status_id || data[0]?.status_id || "";
+        });
 
-      return data;
-    } catch (error) {
-      setStatusesError(error.message || "Could not load project statuses.");
-      return [];
-    } finally {
-      setStatusesLoading(false);
-    }
-  }, []);
+        return data;
+      } catch (error) {
+        setStatusesError(error.message || "Could not load project statuses.");
+        return [];
+      } finally {
+        setStatusesLoading(false);
+      }
+    },
+    []
+  );
 
   /* ---------- LOAD PROJECTS ---------- */
 
   const loadProjects = useCallback(
-    async ({ force = false } = {}) => {
-      setLoading(true);
+    async ({ force = false, silent = false } = {}) => {
+      await Promise.resolve();
+      if (!silent) setLoading(true);
       setLoadError("");
 
       try {
@@ -614,8 +646,9 @@ export default function Projects() {
   /* ---------- LOAD EMPLOYEES ---------- */
 
   const loadEmployees = useCallback(
-    async ({ force = false } = {}) => {
-      setEmployeesLoading(true);
+    async ({ force = false, silent = false } = {}) => {
+      await Promise.resolve();
+      if (!silent) setEmployeesLoading(true);
       setEmployeesError("");
 
       try {
@@ -645,12 +678,26 @@ export default function Projects() {
     [handleExpired]
   );
 
-  /* ---------- INITIAL LOAD (all three start together) ---------- */
+  /* ---------- INITIAL LOAD (instant from cache, stale-while-revalidate) ---------- */
 
   useEffect(() => {
-    loadStatuses();
-    loadProjects();
-    loadEmployees();
+    const statusesSnap = workspaceStore.getSnapshot("projectStatuses");
+    const projectsSnap = workspaceStore.getSnapshot("projects");
+    const employeesSnap = workspaceStore.getSnapshot("employees");
+
+    const id = setTimeout(() => {
+      if (!statusesSnap || statusesSnap.isStale) {
+        void loadStatuses({ silent: Boolean(statusesSnap) });
+      }
+      if (!projectsSnap || projectsSnap.isStale) {
+        void loadProjects({ silent: Boolean(projectsSnap) });
+      }
+      if (!employeesSnap || employeesSnap.isStale) {
+        void loadEmployees({ silent: Boolean(employeesSnap) });
+      }
+    }, 0);
+
+    return () => clearTimeout(id);
   }, [loadStatuses, loadProjects, loadEmployees]);
 
   /* ---------- KEEP OPEN MODAL IN SYNC WITH STATUSES ---------- */
@@ -802,9 +849,9 @@ export default function Projects() {
   /* ---------- REFRESH AFTER CHANGES ---------- */
 
   const refreshAfterChange = async () => {
-    workspaceStore.invalidate(["projects", "dashboard"]);
+    workspaceStore.invalidate(["projects", "dashboard", "workItems"]);
     clearAxiosGetCache();
-    await loadProjects({ force: true });
+    await loadProjects({ force: true, silent: true });
   };
 
   /* ---------- CREATE / UPDATE ---------- */
@@ -1058,7 +1105,7 @@ export default function Projects() {
       {/* STATUS CHIPS */}
 
       <div
-        className="flex flex-wrap gap-3"
+        className="-mx-1 flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:gap-3"
         role="tablist"
         aria-label="Filter by status"
       >
@@ -1078,7 +1125,7 @@ export default function Projects() {
               role="tab"
               aria-selected={active}
               onClick={() => setStatusFilter(value)}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${chipColor}`}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${chipColor}`}
             >
               {value !== "All" && (
                 <span
@@ -1288,128 +1335,230 @@ export default function Projects() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-[#202c46] text-xs font-semibold text-slate-500">
-                  <th className="px-5 py-3 font-semibold">Project</th>
-                  <th className="px-3 py-3 font-semibold">Description</th>
-                  <th className="px-3 py-3 font-semibold">Members</th>
-                  <th className="px-3 py-3 font-semibold">Status</th>
-                  <th className="px-3 py-3 font-semibold">Created</th>
-                  <th className="px-5 py-3 text-right font-semibold">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
+          <>
+            {/* MOBILE CARDS */}
+            <div className="divide-y divide-[#1a2640] md:hidden">
+              {visibleProjects.map((project) => (
+                <article
+                  key={project.id ?? project.name}
+                  className="space-y-3 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => openView(project)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left focus:outline-none"
+                    >
+                      <span
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-base font-bold text-[#08101e]"
+                        style={{
+                          backgroundColor: accentFor(project.name),
+                        }}
+                      >
+                        {project.name.slice(0, 1).toUpperCase()}
+                      </span>
 
-              <tbody>
-                {visibleProjects.map((project) => (
-                  <tr
-                    key={project.id ?? project.name}
-                    className="border-b border-[#1a2640] transition last:border-0 hover:bg-[#121e35]"
-                  >
-                    <td className="px-5 py-4">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {project.name}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Created {formatDate(project.createdAt)}
+                        </p>
+                      </div>
+                    </button>
+
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                        statusStyle(project.status).badge
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          statusStyle(project.status).dot
+                        }`}
+                      />
+                      {project.status}
+                    </span>
+                  </div>
+
+                  <p className="line-clamp-2 text-xs leading-relaxed text-slate-400">
+                    {project.description || "No description available."}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-[#1a2640] pt-3">
+                    <div className="flex items-center gap-2">
+                      <AvatarStack members={project.members} />
+                      <span className="text-xs text-slate-400">
+                        {project.members.length}{" "}
+                        {project.members.length === 1 ? "member" : "members"}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        title="View details"
+                        aria-label={`View ${project.name}`}
                         onClick={() => openView(project)}
-                        className="flex items-center gap-3 text-left focus:outline-none"
+                        className={iconBtn}
                       >
-                        <span
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-base font-bold text-[#08101e]"
-                          style={{
-                            backgroundColor: accentFor(project.name),
-                          }}
-                        >
-                          {project.name.slice(0, 1).toUpperCase()}
-                        </span>
-
-                        <span
-                          className="max-w-[200px] truncate font-semibold text-white hover:text-blue-300"
-                          title={project.name}
-                        >
-                          {project.name}
-                        </span>
+                        👁
                       </button>
-                    </td>
 
-                    <td className="max-w-[260px] px-3 py-4 text-slate-400">
-                      <span className="line-clamp-2">
-                        {project.description || "No description available."}
-                      </span>
-                    </td>
+                      {isAdmin && (
+                        <>
+                          <button
+                            type="button"
+                            title="Edit project"
+                            aria-label={`Edit ${project.name}`}
+                            onClick={() => openEdit(project)}
+                            className={iconBtn}
+                          >
+                            ✎
+                          </button>
 
-                    <td className="px-3 py-4">
-                      <div className="flex items-center gap-2">
-                        <AvatarStack members={project.members} />
+                          <button
+                            type="button"
+                            title="Delete project"
+                            aria-label={`Delete ${project.name}`}
+                            onClick={() => openDelete(project)}
+                            className={`${iconBtn} text-rose-300 hover:bg-rose-500/10`}
+                          >
+                            🗑
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
 
-                        <span className="text-xs text-slate-400">
-                          {project.members.length}
-                        </span>
-                      </div>
-                    </td>
+            {/* DESKTOP TABLE */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[720px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#202c46] text-xs font-semibold text-slate-500">
+                    <th className="px-5 py-3 font-semibold">Project</th>
+                    <th className="px-3 py-3 font-semibold">Description</th>
+                    <th className="px-3 py-3 font-semibold">Members</th>
+                    <th className="px-3 py-3 font-semibold">Status</th>
+                    <th className="px-3 py-3 font-semibold">Created</th>
+                    <th className="px-5 py-3 text-right font-semibold">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
 
-                    <td className="px-3 py-4">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
-                          statusStyle(project.status).badge
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            statusStyle(project.status).dot
-                          }`}
-                        />
-                        {project.status}
-                      </span>
-                    </td>
-
-                    <td className="whitespace-nowrap px-3 py-4 text-xs text-slate-500">
-                      {formatDate(project.createdAt)}
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <div className="flex justify-end gap-2">
+                <tbody>
+                  {visibleProjects.map((project) => (
+                    <tr
+                      key={project.id ?? project.name}
+                      className="border-b border-[#1a2640] transition last:border-0 hover:bg-[#121e35]"
+                    >
+                      <td className="px-5 py-4">
                         <button
                           type="button"
-                          title="View details"
-                          aria-label={`View ${project.name}`}
                           onClick={() => openView(project)}
-                          className={iconBtn}
+                          className="flex items-center gap-3 text-left focus:outline-none"
                         >
-                          👁
+                          <span
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-base font-bold text-[#08101e]"
+                            style={{
+                              backgroundColor: accentFor(project.name),
+                            }}
+                          >
+                            {project.name.slice(0, 1).toUpperCase()}
+                          </span>
+
+                          <span
+                            className="max-w-[200px] truncate font-semibold text-white hover:text-blue-300"
+                            title={project.name}
+                          >
+                            {project.name}
+                          </span>
                         </button>
+                      </td>
 
-                        {isAdmin && (
-                          <>
-                            <button
-                              type="button"
-                              title="Edit project"
-                              aria-label={`Edit ${project.name}`}
-                              onClick={() => openEdit(project)}
-                              className={iconBtn}
-                            >
-                              ✎
-                            </button>
+                      <td className="max-w-[260px] px-3 py-4 text-slate-400">
+                        <span className="line-clamp-2">
+                          {project.description || "No description available."}
+                        </span>
+                      </td>
 
-                            <button
-                              type="button"
-                              title="Delete project"
-                              aria-label={`Delete ${project.name}`}
-                              onClick={() => openDelete(project)}
-                              className={`${iconBtn} text-rose-300 hover:bg-rose-500/10`}
-                            >
-                              🗑
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      <td className="px-3 py-4">
+                        <div className="flex items-center gap-2">
+                          <AvatarStack members={project.members} />
+
+                          <span className="text-xs text-slate-400">
+                            {project.members.length}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="px-3 py-4">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                            statusStyle(project.status).badge
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              statusStyle(project.status).dot
+                            }`}
+                          />
+                          {project.status}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-3 py-4 text-xs text-slate-500">
+                        {formatDate(project.createdAt)}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            title="View details"
+                            aria-label={`View ${project.name}`}
+                            onClick={() => openView(project)}
+                            className={iconBtn}
+                          >
+                            👁
+                          </button>
+
+                          {isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                title="Edit project"
+                                aria-label={`Edit ${project.name}`}
+                                onClick={() => openEdit(project)}
+                                className={iconBtn}
+                              >
+                                ✎
+                              </button>
+
+                              <button
+                                type="button"
+                                title="Delete project"
+                                aria-label={`Delete ${project.name}`}
+                                onClick={() => openDelete(project)}
+                                className={`${iconBtn} text-rose-300 hover:bg-rose-500/10`}
+                              >
+                                🗑
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
@@ -1558,7 +1707,7 @@ export default function Projects() {
               </p>
             )}
 
-            <div className="flex flex-wrap justify-end gap-3 border-t border-[#293752] pt-5">
+            <div className="flex flex-col-reverse gap-3 border-t border-[#293752] pt-5 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={closeModal}
@@ -1609,7 +1758,7 @@ export default function Projects() {
             </p>
           )}
 
-          <div className="mt-6 flex justify-end gap-3">
+          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <button
               type="button"
               onClick={closeModal}
@@ -1728,7 +1877,7 @@ export default function Projects() {
           </div>
 
           {isAdmin && (
-            <div className="mt-6 flex justify-end gap-3 border-t border-[#293752] pt-5">
+            <div className="mt-6 flex flex-col-reverse gap-3 border-t border-[#293752] pt-5 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => openDelete(modal.project)}

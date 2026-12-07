@@ -2,12 +2,15 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { login } from "../api/auth";
+import { workspaceStore } from "../services/workspaceStore";
+import { prefetchRouteChunk } from "../routes/pageLoaders";
 
 export default function LoginPage() {
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(false);
   const [message, setMessage] = useState(null);
@@ -36,11 +39,9 @@ export default function LoginPage() {
         password,
       });
 
-      showMessage("success", "You are logged in successfully!");
-
-      setTimeout(() => {
-        navigate("/dashboard", { replace: true });
-      }, 1500);
+      prefetchRouteChunk("/dashboard");
+      workspaceStore.prefetchWorkspace();
+      navigate("/dashboard", { replace: true });
 
     } catch (err) {
       showMessage(
@@ -71,7 +72,7 @@ export default function LoginPage() {
     <div className="grid min-h-screen w-full grid-cols-1 bg-[#0a0e1a] md:grid-cols-2">
 
       {/* LEFT SIDE - Branding panel */}
-      <div className="relative flex flex-col justify-between overflow-hidden px-16 py-14 sm:px-8 sm:py-8">
+      <div className="relative flex flex-col justify-between gap-10 overflow-hidden px-6 py-8 sm:px-8 md:gap-0 md:px-16 md:py-14">
 
         <div
           className="pointer-events-none absolute inset-0"
@@ -115,7 +116,7 @@ export default function LoginPage() {
 
         {/* Middle text */}
         <div className="relative z-10 max-w-xl">
-          <h1 className="mb-5 text-4xl font-bold leading-tight tracking-tight text-[#f3f5fb] sm:text-3xl">
+          <h1 className="mb-5 text-3xl font-bold leading-tight tracking-tight text-[#f3f5fb] md:text-4xl">
             Every request, tracked from first message to resolution.
           </h1>
 
@@ -153,7 +154,7 @@ export default function LoginPage() {
       </div>
 
       {/* RIGHT SIDE - Sign in form */}
-      <div className="flex flex-col justify-center bg-[#0d1326] px-24 py-14 sm:px-8">
+      <div className="flex flex-col justify-center bg-[#0d1326] px-6 py-10 sm:px-8 md:px-16 lg:px-24 md:py-14">
         <div className="mx-auto w-full max-w-sm">
 
           <h2 className="mb-2 text-3xl font-bold tracking-tight text-[#f3f5fb]">
@@ -223,18 +224,65 @@ export default function LoginPage() {
               Password
             </label>
 
-            <input
-              id="password"
-              name="password"
-              type="password"
-              placeholder="••••••••••"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              disabled={loading}
-              required
-              className="mb-4 w-full rounded-lg border border-[#2a3358] bg-[#161d33] px-4 py-3 text-[#f3f5fb] placeholder-[#6b7396] outline-none focus:border-[#5b6ef5] disabled:cursor-not-allowed disabled:opacity-60"
-            />
+            <div className="relative mb-4">
+              <input
+                id="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                placeholder="••••••••••"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                disabled={loading}
+                required
+                className="w-full rounded-lg border border-[#2a3358] bg-[#161d33] py-3 pl-4 pr-11 text-[#f3f5fb] placeholder-[#6b7396] outline-none focus:border-[#5b6ef5] disabled:cursor-not-allowed disabled:opacity-60"
+              />
+
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                disabled={loading}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-[#8b95b5] transition hover:text-[#f3f5fb] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5b6ef5] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {showPassword ? (
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="19"
+                    height="19"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                ) : (
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="19"
+                    height="19"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
+              </button>
+            </div>
 
             {/* Remember me and forgot password */}
             <div className="mb-6 flex items-center justify-between gap-3 text-sm">

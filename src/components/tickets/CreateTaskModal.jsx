@@ -466,7 +466,8 @@ const CreateTaskModal = ({
         () =>
             stories.filter(
                 (story) =>
-                    String(story.project_id) === String(form.project_id)
+                    String(story.project_id ?? story.project?.project_id) ===
+                    String(form.project_id)
             ),
         [stories, form.project_id]
     );
@@ -536,9 +537,31 @@ const CreateTaskModal = ({
         try {
             setSaving(true);
 
-            await createStoryOrTask(payload);
+            const response = await createStoryOrTask(payload);
+            const rawCreated =
+                response?.data?.data ||
+                response?.data?.ticket ||
+                response?.ticket ||
+                response?.data ||
+                response;
 
-            await onCreated?.();
+            const createdTask = {
+                ...(rawCreated && typeof rawCreated === "object" ? rawCreated : {}),
+                project_id:
+                    rawCreated?.project_id ||
+                    rawCreated?.project?.project_id ||
+                    payload.project_id,
+                ticket_type: rawCreated?.ticket_type || "TASK",
+                parent_ticket_id:
+                    rawCreated?.parent_ticket_id ?? payload.parent_ticket_id,
+                title: rawCreated?.title || payload.title,
+                description: rawCreated?.description ?? payload.description,
+                status_id: rawCreated?.status_id || payload.status_id,
+                priority_id: rawCreated?.priority_id || payload.priority_id,
+                assigned_to: rawCreated?.assigned_to ?? payload.assigned_to,
+            };
+
+            await onCreated?.(createdTask);
             onClose?.();
         } catch (err) {
             console.error("Create Task error:", err);
@@ -554,22 +577,22 @@ const CreateTaskModal = ({
 
     return (
         <div
-            className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:p-4"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-5"
             onClick={() => !saving && onClose?.()}
         >
             <form
                 onSubmit={handleSubmit}
                 onClick={(e) => e.stopPropagation()}
-                className="my-auto max-h-[95vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#2a3b57] bg-[#0e192c] p-4 shadow-2xl sm:p-6"
+                className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#2a3b57] bg-[#0e192c] p-4 shadow-2xl sm:max-h-none sm:overflow-visible sm:p-6"
             >
                 {/* Header */}
-                <div className="mb-5 flex items-start justify-between gap-3">
-                    <div>
+                <div className="mb-4 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
                         <h2 className="text-xl font-bold text-white">
                             Create Task
                         </h2>
 
-                        <p className="mt-1 text-sm text-slate-500">
+                        <p className="mt-0.5 text-sm text-slate-500">
                             Add a new Task to your project.
                         </p>
                     </div>
@@ -578,7 +601,8 @@ const CreateTaskModal = ({
                         type="button"
                         onClick={onClose}
                         disabled={saving}
-                        className="rounded-lg p-2 text-slate-400 transition hover:bg-white/5 hover:text-white"
+                        aria-label="Close modal"
+                        className="shrink-0 rounded-lg p-2 text-slate-400 transition hover:bg-white/5 hover:text-white"
                     >
                         ✕
                     </button>
@@ -586,230 +610,231 @@ const CreateTaskModal = ({
 
                 {/* Parent Story notice */}
                 {initialParentStoryId && (
-                    <div className="mb-5 rounded-xl border border-blue-500/25 bg-blue-500/10 p-3">
-                        <p className="text-xs font-semibold text-blue-300">
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-500/25 bg-blue-500/10 px-3.5 py-2.5">
+                        <span className="text-xs font-semibold text-blue-300">
                             Creating a child Task
-                        </p>
+                        </span>
 
-                        <p className="mt-1 text-xs text-slate-300">
-                            This Task will be linked to the selected parent Story.
-                        </p>
+                        <span className="text-xs text-slate-300">
+                            Linked to the selected parent Story.
+                        </span>
                     </div>
                 )}
 
-                {/* Project */}
-                <div className="mb-4">
-                    <label className="mb-2 block text-xs font-semibold text-slate-400">
-                        Project *
-                    </label>
+                <div className="space-y-3.5">
+                    {/* Project & Task Type */}
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                Project *
+                            </label>
 
-                    <select
-                        name="project_id"
-                        value={form.project_id}
-                        onChange={handleProjectChange}
-                        required
-                        className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
-                    >
-                        <option value="">Select project</option>
-
-                        {projects.map((project) => (
-                            <option
-                                key={project.project_id}
-                                value={project.project_id}
+                            <select
+                                name="project_id"
+                                value={form.project_id}
+                                onChange={handleProjectChange}
+                                required
+                                className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
                             >
-                                {project.project_name || project.name}
-                            </option>
-                        ))}
-                    </select>
-                </div>
+                                <option value="">Select project</option>
 
-                {/* Task Placement */}
-                <div className="mb-4">
-                    <label className="mb-2 block text-xs font-semibold text-slate-400">
-                        Task Type *
-                    </label>
+                                {projects.map((project) => (
+                                    <option
+                                        key={project.project_id}
+                                        value={project.project_id}
+                                    >
+                                        {project.project_name || project.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                        <button
-                            type="button"
-                            disabled={Boolean(initialParentStoryId)}
-                            onClick={() => handlePlacementChange("STORY")}
-                            className={`rounded-xl border px-3 py-3 text-sm font-semibold transition ${taskPlacement === "STORY"
-                                    ? "border-blue-500 bg-blue-500/15 text-blue-300"
-                                    : "border-[#2a3b57] bg-[#111c31] text-slate-400 hover:text-white"
-                                } disabled:cursor-not-allowed disabled:opacity-100`}
-                        >
-                            Child Task
-                        </button>
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                Task Type *
+                            </label>
 
-                        <button
-                            type="button"
-                            disabled={Boolean(initialParentStoryId)}
-                            onClick={() => handlePlacementChange("INDEPENDENT")}
-                            className={`rounded-xl border px-3 py-3 text-sm font-semibold transition ${taskPlacement === "INDEPENDENT"
-                                    ? "border-blue-500 bg-blue-500/15 text-blue-300"
-                                    : "border-[#2a3b57] bg-[#111c31] text-slate-400 hover:text-white"
-                                } disabled:cursor-not-allowed`}
-                        >
-                            Independent Task
-                        </button>
-                    </div>
-                </div>
-
-                {/* Parent Story */}
-                {taskPlacement === "STORY" && (
-                    <div className="mb-4">
-                        <label className="mb-2 block text-xs font-semibold text-slate-400">
-                            Parent Story *
-                        </label>
-
-                        <select
-                            name="parent_ticket_id"
-                            value={form.parent_ticket_id}
-                            onChange={handleChange}
-                            required
-                            disabled={Boolean(initialParentStoryId)}
-                            className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-80"
-                        >
-                            <option value="">Select parent Story</option>
-
-                            {projectStories.map((story) => (
-                                <option
-                                    key={story.ticket_id}
-                                    value={story.ticket_id}
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    disabled={Boolean(initialParentStoryId)}
+                                    onClick={() => handlePlacementChange("STORY")}
+                                    className={`h-11 rounded-xl border px-3 text-xs font-semibold transition sm:text-sm ${taskPlacement === "STORY"
+                                            ? "border-blue-500 bg-blue-500/15 text-blue-300"
+                                            : "border-[#2a3b57] bg-[#111c31] text-slate-400 hover:text-white"
+                                        } disabled:cursor-not-allowed disabled:opacity-100`}
                                 >
-                                    {story.title}
-                                </option>
-                            ))}
-                        </select>
+                                    Child Task
+                                </button>
 
-                        {initialParentStoryId && (
-                            <p className="mt-2 text-[11px] text-blue-300">
-                                Parent Story has been selected automatically.
-                            </p>
+                                <button
+                                    type="button"
+                                    disabled={Boolean(initialParentStoryId)}
+                                    onClick={() => handlePlacementChange("INDEPENDENT")}
+                                    className={`h-11 rounded-xl border px-2.5 text-xs font-semibold transition sm:text-sm ${taskPlacement === "INDEPENDENT"
+                                            ? "border-blue-500 bg-blue-500/15 text-blue-300"
+                                            : "border-[#2a3b57] bg-[#111c31] text-slate-400 hover:text-white"
+                                        } disabled:cursor-not-allowed`}
+                                >
+                                    Independent
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Parent Story & Task Title */}
+                    <div
+                        className={`grid grid-cols-1 gap-3.5 ${
+                            taskPlacement === "STORY" ? "sm:grid-cols-2" : ""
+                        }`}
+                    >
+                        {taskPlacement === "STORY" && (
+                            <div>
+                                <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                    Parent Story *
+                                </label>
+
+                                <select
+                                    name="parent_ticket_id"
+                                    value={form.parent_ticket_id}
+                                    onChange={handleChange}
+                                    required
+                                    disabled={Boolean(initialParentStoryId)}
+                                    className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-80"
+                                >
+                                    <option value="">Select parent Story</option>
+
+                                    {projectStories.map((story) => (
+                                        <option
+                                            key={story.ticket_id}
+                                            value={story.ticket_id}
+                                        >
+                                            {story.title}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
                         )}
+
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                Task Title *
+                            </label>
+
+                            <input
+                                name="title"
+                                value={form.title}
+                                onChange={handleChange}
+                                placeholder="Enter Task title"
+                                required
+                                className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-white outline-none focus:border-blue-500"
+                            />
+                        </div>
                     </div>
-                )}
 
-                {/* Task Title */}
-                <div className="mb-4">
-                    <label className="mb-2 block text-xs font-semibold text-slate-400">
-                        Task Title *
-                    </label>
+                    {/* Description */}
+                    <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                            Description
+                        </label>
 
-                    <input
-                        name="title"
-                        value={form.title}
-                        onChange={handleChange}
-                        placeholder="Enter Task title"
-                        required
-                        className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-white outline-none focus:border-blue-500"
-                    />
-                </div>
+                        <textarea
+                            name="description"
+                            value={form.description}
+                            onChange={handleChange}
+                            rows={2}
+                            placeholder="Describe the Task..."
+                            className="w-full resize-none rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                        />
+                    </div>
 
-                {/* Description */}
-                <div className="mb-4">
-                    <label className="mb-2 block text-xs font-semibold text-slate-400">
-                        Description
-                    </label>
+                    {/* Assign Employee, Status, Priority */}
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                Assign Employee
+                            </label>
 
-                    <textarea
-                        name="description"
-                        value={form.description}
-                        onChange={handleChange}
-                        rows={3}
-                        placeholder="Describe the Task..."
-                        className="w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
-                    />
-                </div>
-
-                {/* Assign Employee */}
-                <div className="mb-4">
-                    <label className="mb-2 block text-xs font-semibold text-slate-400">
-                        Assign Employee
-                    </label>
-
-                    <select
-                        name="assigned_to"
-                        value={form.assigned_to}
-                        onChange={handleChange}
-                        className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
-                    >
-                        <option value="">Unassigned</option>
-
-                        {employees.map((employee) => (
-                            <option
-                                key={employee.employee_id || employee.user_id || employee.id}
-                                value={employee.employee_id || employee.user_id || employee.id}
+                            <select
+                                name="assigned_to"
+                                value={form.assigned_to}
+                                onChange={handleChange}
+                                className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
                             >
-                                {employee.name ||
-                                    employee.full_name ||
-                                    employee.username}
-                            </option>
-                        ))}
-                    </select>
-                </div>
+                                <option value="">Unassigned</option>
 
-                {/* Status and Priority */}
-                <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                        <label className="mb-2 block text-xs font-semibold text-slate-400">
-                            Status
-                        </label>
+                                {employees.map((employee) => (
+                                    <option
+                                        key={employee.employee_id || employee.user_id || employee.id}
+                                        value={employee.employee_id || employee.user_id || employee.id}
+                                    >
+                                        {employee.name ||
+                                            employee.full_name ||
+                                            employee.username}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
 
-                        <select
-                            name="status_id"
-                            value={form.status_id}
-                            onChange={handleChange}
-                            className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
-                        >
-                            <option value="">Select status</option>
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                Status
+                            </label>
 
-                            {statuses.map((status) => (
-                                <option
-                                    key={status.status_id || status.id}
-                                    value={status.status_id || status.id}
-                                >
-                                    {status.status_name || status.name}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
+                            <select
+                                name="status_id"
+                                value={form.status_id}
+                                onChange={handleChange}
+                                className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
+                            >
+                                <option value="">Select status</option>
 
-                    <div>
-                        <label className="mb-2 block text-xs font-semibold text-slate-400">
-                            Priority
-                        </label>
+                                {statuses.map((status) => (
+                                    <option
+                                        key={status.status_id || status.id}
+                                        value={status.status_id || status.id}
+                                    >
+                                        {status.status_name || status.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
 
-                        <select
-                            name="priority_id"
-                            value={form.priority_id}
-                            onChange={handleChange}
-                            className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
-                        >
-                            <option value="">Select priority</option>
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-400">
+                                Priority
+                            </label>
 
-                            {priorities.map((priority) => (
-                                <option
-                                    key={priority.priority_id || priority.id}
-                                    value={priority.priority_id || priority.id}
-                                >
-                                    {priority.priority_name || priority.name}
-                                </option>
-                            ))}
-                        </select>
+                            <select
+                                name="priority_id"
+                                value={form.priority_id}
+                                onChange={handleChange}
+                                className="h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500"
+                            >
+                                <option value="">Select priority</option>
+
+                                {priorities.map((priority) => (
+                                    <option
+                                        key={priority.priority_id || priority.id}
+                                        value={priority.priority_id || priority.id}
+                                    >
+                                        {priority.priority_name || priority.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
                     </div>
                 </div>
 
                 {/* Error */}
                 {error && (
-                    <div className="mb-4 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300">
+                    <div className="mt-4 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300">
                         {error}
                     </div>
                 )}
 
                 {/* Footer */}
-                <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <div className="mt-5 flex flex-col-reverse gap-2 border-t border-[#263650] pt-4 sm:flex-row sm:justify-end">
                     <button
                         type="button"
                         onClick={onClose}
