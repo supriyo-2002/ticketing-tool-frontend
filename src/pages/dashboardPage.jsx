@@ -1,6 +1,6 @@
 
 
-// import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+// import { useCallback, useEffect, useMemo, useState } from "react";
 // import { Link, useNavigate } from "react-router-dom";
 // import { getDashboardStats } from "../api/dashboard";
 
@@ -1762,7 +1762,7 @@
 
 
 
-// import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+// import { useCallback, useEffect, useMemo, useState } from "react";
 // import { Link, useNavigate } from "react-router-dom";
 // import { getDashboardStats } from "../api/dashboard";
 
@@ -3583,7 +3583,7 @@
 // }
 
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { tokenStorage } from "../utils/tokenStorage";
 import Skeleton from "../components/Skeleton";
@@ -3780,16 +3780,13 @@ function StatusBadge({ status }) {
   let style = "bg-slate-700/50 text-slate-300";
   let dot = "bg-slate-400";
 
-  if (key === "open" || key.includes("new") || key.includes("active")) {
+  if (key === "open") {
     style = "bg-blue-500/15 text-blue-300";
     dot = "bg-blue-400";
   } else if (key.includes("progress")) {
     style = "bg-amber-500/15 text-amber-300";
     dot = "bg-amber-400";
-  } else if (key.includes("blog") || key.includes("feedback")) {
-    style = "bg-purple-500/15 text-purple-300";
-    dot = "bg-purple-400";
-  } else if (key.includes("resolved") || key.includes("done")) {
+  } else if (key === "resolved") {
     style = "bg-emerald-500/15 text-emerald-300";
     dot = "bg-emerald-400";
   } else if (key === "closed") {
@@ -3973,42 +3970,20 @@ function Modal({ label, onClose, children }) {
 export default function Dashboard() {
   const navigate = useNavigate();
 
-  const initialDashSnap = workspaceStore.getSnapshot("dashboard");
-  const initialTicketsSnap = workspaceStore.getSnapshot("tickets");
-  const initialProjectsSnap = workspaceStore.getSnapshot("projects");
-  const initialStatusesSnap = workspaceStore.getSnapshot("statuses");
-  const initialPrioritiesSnap = workspaceStore.getSnapshot("priorities");
-  const initialEmployeesSnap = workspaceStore.getSnapshot("employees");
-
   // ----- data from the backend -----
-  const [dashStats, setDashStats] = useState(
-    () => initialDashSnap?.data || null
-  );
-  const [tickets, setTickets] = useState(() =>
-    Array.isArray(initialTicketsSnap?.data) ? initialTicketsSnap.data : []
-  );
-  const [projects, setProjects] = useState(() =>
-    Array.isArray(initialProjectsSnap?.data) ? initialProjectsSnap.data : []
-  );
-  const [statuses, setStatuses] = useState(() =>
-    Array.isArray(initialStatusesSnap?.data) ? initialStatusesSnap.data : []
-  );
-  const [priorities, setPriorities] = useState(() =>
-    Array.isArray(initialPrioritiesSnap?.data) ? initialPrioritiesSnap.data : []
-  );
-  const [employees, setEmployees] = useState(() =>
-    Array.isArray(initialEmployeesSnap?.data) ? initialEmployeesSnap.data : []
-  );
+  const [dashStats, setDashStats] = useState(null);
+  const [tickets, setTickets] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [priorities, setPriorities] = useState([]);
+  const [employees, setEmployees] = useState([]);
 
   // ----- page state -----
-  const [loading, setLoading] = useState(
-    () => !(initialDashSnap && initialTicketsSnap)
-  );
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   // ----- UI state -----
   const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search);
   const [modal, setModal] = useState(null);
 
   const openTicket = (id) => setModal({ type: "ticket", id });
@@ -4030,7 +4005,7 @@ export default function Dashboard() {
   }, []);
 
   // Determine the user's role.
-  const role = String(dashStats?.role || readStoredRole() || "").toUpperCase();
+  const role = String(dashStats?.role || "").toUpperCase();
   const isAdmin = role === "ADMIN";
   const isEmployee = role === "EMPLOYEE";
 
@@ -4043,7 +4018,6 @@ export default function Dashboard() {
       const status = err?.response?.status ?? err?.status;
 
       if (status === 401) {
-        workspaceStore.clear();
         tokenStorage.clearSession();
         navigate("/login", { replace: true });
         return true;
@@ -4055,15 +4029,12 @@ export default function Dashboard() {
   );
 
   const loadData = useCallback(
-    async ({ force = false, silent = false } = {}) => {
-      await Promise.resolve();
+    async ({ force = false } = {}) => {
       if (force) {
         workspaceStore.clear();
       }
 
-      if (!silent) {
-        setLoading(true);
-      }
+      setLoading(true);
       setError("");
 
       try {
@@ -4083,17 +4054,7 @@ export default function Dashboard() {
           });
 
         // Start the dashboard and ticket requests.
-        const dashPromise = workspaceStore
-          .loadDashboard({ force })
-          .catch((err) => {
-            const status = err?.response?.status ?? err?.status;
-            if (status === 401) throw err;
-            console.warn(
-              "Dashboard stats endpoint failed; falling back to ticket/project data:",
-              err?.response?.data || err?.message || err
-            );
-            return null;
-          });
+        const dashPromise = workspaceStore.loadDashboard({ force });
         const ticketsPromise = workspaceStore.loadTickets({ force });
 
         // Start Admin-only requests in parallel when the stored role is Admin.
@@ -4107,7 +4068,7 @@ export default function Dashboard() {
               ]
             : null;
 
-        // Wait for dashboard stats to determine the final role (or fall back to storedRole if /api/dashboard returned 5xx).
+        // Wait for dashboard stats to determine the final role.
         const dash = await dashPromise;
 
         const userRole = String(dash?.role || storedRole || "")
@@ -4120,7 +4081,7 @@ export default function Dashboard() {
           );
         }
 
-        setDashStats(dash || { role: userRole });
+        setDashStats(dash);
 
         // Show the summary cards while the remaining data loads.
         setLoading(false);
@@ -4168,66 +4129,10 @@ export default function Dashboard() {
   );
 
   useEffect(() => {
-    const dashSnap = workspaceStore.getSnapshot("dashboard");
-    const ticketsSnap = workspaceStore.getSnapshot("tickets");
-
-    if (dashSnap && ticketsSnap) {
-      const userRole = String(
-        dashSnap.data?.role || readStoredRole() || ""
-      )
-        .trim()
-        .toUpperCase();
-
-      const adminLookupsStale =
-        userRole === "ADMIN" &&
-        [
-          workspaceStore.getSnapshot("projects"),
-          workspaceStore.getSnapshot("statuses"),
-          workspaceStore.getSnapshot("priorities"),
-          workspaceStore.getSnapshot("employees"),
-        ].some((s) => !s || s.isStale);
-
-      if (dashSnap.isStale || ticketsSnap.isStale || adminLookupsStale) {
-        const id = setTimeout(() => {
-          void loadData({ silent: true });
-        }, 0);
-        return () => clearTimeout(id);
-      }
-    } else {
-      const id = setTimeout(() => {
-        void loadData({ silent: true });
-      }, 0);
-      return () => clearTimeout(id);
-    }
+    loadData();
   }, [loadData]);
 
-  /* ----- lookups: turn ids into readable names in O(1) ----- */
-
-  const statusMap = useMemo(() => {
-    const map = new Map();
-    for (const s of statuses) map.set(String(s.status_id), s.name);
-    return map;
-  }, [statuses]);
-
-  const priorityMap = useMemo(() => {
-    const map = new Map();
-    for (const p of priorities) map.set(String(p.priority_id), p.name);
-    return map;
-  }, [priorities]);
-
-  const projectMap = useMemo(() => {
-    const map = new Map();
-    for (const p of projects) {
-      map.set(String(p.project_id), p.name || p.project_name);
-    }
-    return map;
-  }, [projects]);
-
-  const employeeMap = useMemo(() => {
-    const map = new Map();
-    for (const e of employees) map.set(String(e.user_id), e.name);
-    return map;
-  }, [employees]);
+  /* ----- lookups: turn ids into readable names ----- */
 
   const statusName = useCallback(
     (ticket) => {
@@ -4235,11 +4140,13 @@ export default function Dashboard() {
 
       return (
         ticket.status?.name ||
-        statusMap.get(String(ticket.status_id)) ||
+        statuses.find(
+          (s) => String(s.status_id) === String(ticket.status_id)
+        )?.name ||
         "Unknown"
       );
     },
-    [statusMap]
+    [statuses]
   );
 
   const priorityName = useCallback(
@@ -4248,24 +4155,31 @@ export default function Dashboard() {
 
       return (
         ticket.priority?.name ||
-        priorityMap.get(String(ticket.priority_id)) ||
+        priorities.find(
+          (p) => String(p.priority_id) === String(ticket.priority_id)
+        )?.name ||
         "Unknown"
       );
     },
-    [priorityMap]
+    [priorities]
   );
 
   const projectName = useCallback(
     (ticket) => {
+      const project = projects.find(
+        (p) => String(p.project_id) === String(ticket.project_id)
+      );
+
       return (
         ticket.project?.name ||
         ticket.project?.project_name ||
         ticket.project_name ||
-        projectMap.get(String(ticket.project_id)) ||
+        project?.name ||
+        project?.project_name ||
         "Unknown project"
       );
     },
-    [projectMap]
+    [projects]
   );
 
   const employeeName = useCallback(
@@ -4274,9 +4188,13 @@ export default function Dashboard() {
 
       if (me.id && String(userId) === String(me.id)) return "You";
 
-      return employeeMap.get(String(userId)) || "Unknown member";
+      const employee = employees.find(
+        (e) => String(e.user_id) === String(userId)
+      );
+
+      return employee?.name || "Unknown member";
     },
-    [employeeMap, me.id]
+    [employees, me.id]
   );
 
   const memberName = useCallback(
@@ -4308,8 +4226,7 @@ export default function Dashboard() {
       tickets.map((ticket) => {
         const status = statusName(ticket);
         const key = normalize(status);
-        const done =
-          key.includes("resolved") || key.includes("done") || key === "closed";
+        const done = key === "resolved" || key === "closed";
         const due = timeOf(ticket.due_date);
 
         return {
@@ -4344,12 +4261,7 @@ export default function Dashboard() {
 
     const open = pick(
       dashStats?.openTickets,
-      count(
-        (t) =>
-          t.statusKey === "open" ||
-          t.statusKey.includes("new") ||
-          t.statusKey.includes("active")
-      )
+      count((t) => t.statusKey === "open")
     );
 
     const inProgress = pick(
@@ -4359,10 +4271,7 @@ export default function Dashboard() {
 
     const resolved = pick(
       dashStats?.resolvedTickets,
-      count(
-        (t) =>
-          t.statusKey.includes("resolved") || t.statusKey.includes("done")
-      )
+      count((t) => t.statusKey === "resolved")
     );
 
     const closed = pick(
@@ -4432,19 +4341,15 @@ export default function Dashboard() {
   const overdueCount = stats[3].value;
 
   const priority = useMemo(() => {
-    const counts = new Map();
-    for (const t of enriched) {
-      const key = normalize(t.priority);
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
-
     const names = priorities.length
       ? priorities.map((p) => p.name)
       : [...new Set(enriched.map((t) => t.priority))];
 
     const counted = names.map((name) => ({
       name,
-      count: counts.get(normalize(name)) || 0,
+      count: enriched.filter(
+        (t) => normalize(t.priority) === normalize(name)
+      ).length,
       color: priorityBarColor(name),
     }));
 
@@ -4477,13 +4382,7 @@ export default function Dashboard() {
 
         row.active += 1;
 
-        if (
-          t.statusKey === "open" ||
-          t.statusKey.includes("new") ||
-          t.statusKey.includes("active")
-        ) {
-          row.open += 1;
-        }
+        if (t.statusKey === "open") row.open += 1;
         if (t.statusKey.includes("progress")) row.progress += 1;
         if (t.overdue) row.overdue += 1;
 
@@ -4512,69 +4411,58 @@ export default function Dashboard() {
   }, [enriched, employeeName]);
 
   const recentTickets = useMemo(() => {
-    const query = deferredSearch.toLowerCase().trim();
+    const query = search.toLowerCase().trim();
 
     return [...enriched]
       .sort((a, b) => b.createdAt - a.createdAt)
       .filter((t) =>
-        !query ||
         `${t.number} ${t.title} ${t.project} ${t.assignee}`
           .toLowerCase()
           .includes(query)
       )
       .slice(0, query ? 10 : 6);
-  }, [enriched, deferredSearch]);
+  }, [enriched, search]);
 
-  const projectCards = useMemo(() => {
-    const byProject = new Map();
-    for (const t of enriched) {
-      if (t.projectId == null) continue;
-      const key = String(t.projectId);
-      const list = byProject.get(key);
-      if (list) list.push(t);
-      else byProject.set(key, [t]);
-    }
+  const projectCards = useMemo(
+    () =>
+      projects.map((p) => {
+        const id = p.project_id ?? p.id;
 
-    return projects.map((p) => {
-      const id = p.project_id ?? p.id;
-      const mine = byProject.get(String(id)) || [];
+        const mine = enriched.filter(
+          (t) => String(t.projectId) === String(id)
+        );
 
-      let done = 0;
-      let overdue = 0;
-      for (const t of mine) {
-        if (t.done) done += 1;
-        if (t.overdue) overdue += 1;
-      }
+        const done = mine.filter((t) => t.done).length;
 
-      const rawMembers =
-        p.members ?? p.project_members ?? p.member_ids ?? [];
+        const rawMembers =
+          p.members ?? p.project_members ?? p.member_ids ?? [];
 
-      return {
-        id,
-        name: p.name ?? p.project_name ?? "Untitled project",
-        description: p.description ?? "",
-        createdAt: p.created_at ?? p.createdAt ?? null,
-        status: projectStatusOf(p.status ?? p.project_status),
-        members: Array.isArray(rawMembers) ? rawMembers : [],
-        tickets: mine,
-        total: mine.length,
-        done,
-        active: mine.length - done,
-        overdue,
-        progress: mine.length
-          ? Math.round((done / mine.length) * 100)
-          : 0,
-      };
-    });
-  }, [projects, enriched]);
+        return {
+          id,
+          name: p.name ?? p.project_name ?? "Untitled project",
+          description: p.description ?? "",
+          createdAt: p.created_at ?? p.createdAt ?? null,
+          status: projectStatusOf(p.status ?? p.project_status),
+          members: Array.isArray(rawMembers) ? rawMembers : [],
+          tickets: mine,
+          total: mine.length,
+          done,
+          active: mine.length - done,
+          overdue: mine.filter((t) => t.overdue).length,
+          progress: mine.length
+            ? Math.round((done / mine.length) * 100)
+            : 0,
+        };
+      }),
+    [projects, enriched]
+  );
 
   const visibleProjects = useMemo(() => {
-    const query = deferredSearch.toLowerCase().trim();
+    const query = search.toLowerCase().trim();
 
     return [...projectCards]
       .sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt))
       .filter((p) =>
-        !query ||
         `${p.name} ${p.description} ${p.members
           .map(memberName)
           .join(" ")}`
@@ -4582,7 +4470,7 @@ export default function Dashboard() {
           .includes(query)
       )
       .slice(0, 6);
-  }, [projectCards, deferredSearch, memberName]);
+  }, [projectCards, search, memberName]);
 
   const selectedTicket =
     modal?.type === "ticket"
@@ -4594,16 +4482,12 @@ export default function Dashboard() {
       ? projectCards.find((p) => String(p.id) === String(modal.id))
       : null;
 
-  const todayLabel = useMemo(
-    () =>
-      new Date().toLocaleDateString("en-GB", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }),
-    []
-  );
+  const todayLabel = new Date().toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 
   const viewAllClass =
     "shrink-0 rounded-lg border border-[#293752] px-3 py-1.5 text-xs font-medium text-blue-300 transition hover:bg-[#1a2942] hover:text-blue-200";

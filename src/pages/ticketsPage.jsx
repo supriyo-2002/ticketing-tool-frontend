@@ -1,2446 +1,1565 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+
+import { useEffect, useMemo, useState } from "react";
+import Skeleton from "../components/Skeleton";
+import { getProjects } from "../api/project.js";
 import {
-  createTicket,
-  updateTicket,
+  getTickets,
+  createTicket as createTicketAPI,
+  updateTicket as updateTicketAPI,
   deleteTicket,
 } from "../api/tickets.js";
-import { workspaceStore } from "../services/workspaceStore.js";
-import { clearAxiosGetCache } from "../api/axiosInstance.js";
-import { getTicketComments, addTicketComment } from "../api/comment.js";
-import WorkItems from "../components/tickets/workItems.jsx";
-const DEFAULT_STATUSES = [
-  "New / Active",
-  "In Progress",
-  "Blog / Feedback",
-  "Resolved / Done",
-];
-const statusStyle = {
-  Open: "bg-blue-500/15 text-blue-300 border-blue-500/25",
-  "New / Active": "bg-blue-500/15 text-blue-300 border-blue-500/25",
-  "In Progress": "bg-amber-500/15 text-amber-300 border-amber-500/25",
-  "Blog / Feedback": "bg-purple-500/15 text-purple-300 border-purple-500/25",
-  Resolved: "bg-emerald-500/15 text-emerald-300 border-emerald-500/25",
-  "Resolved / Done": "bg-emerald-500/15 text-emerald-300 border-emerald-500/25",
-  Closed: "bg-slate-500/15 text-slate-300 border-slate-500/25",
+import { workspaceStore } from "../services/workspaceStore";
+import { getStatuses } from "../api/statuses.js";
+import { getPriorities } from "../api/priorities.js";
+import { getEmployees } from "../api/employees.js";
+
+const initialForm = {
+  project_id: "",
+  title: "",
+  description: "",
+  status_id: "",
+  priority_id: "",
+  assigned_to: "",
+  due_date: "",
 };
 
-const normalizeStatusKey = (value) =>
-  String(value || "")
-    .toLowerCase()
-    .replace(/[/\\_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+function getArray(response, keys = []) {
+  if (Array.isArray(response)) return response;
 
-const BOARD_COLUMN_DEFS = [
-  {
-    label: "New / Active",
-    dot: "bg-blue-400",
-    aliases: ["new active", "new", "active", "open"],
-  },
-  {
-    label: "In Progress",
-    dot: "bg-amber-400",
-    aliases: ["in progress", "inprogress"],
-  },
-  {
-    label: "Blog / Feedback",
-    dot: "bg-purple-400",
-    aliases: [
-      "blog feedback",
-      "feedback",
-      "blog",
-      "review",
-      "blocked",
-      "qa",
-    ],
-  },
-  {
-    label: "Resolved / Done",
-    dot: "bg-emerald-400",
-    aliases: ["resolved done", "resolved", "done"],
-  },
-  {
-    label: "Closed",
-    dot: "bg-slate-400",
-    aliases: ["closed"],
-  },
-];
+  for (const key of keys) {
+    if (Array.isArray(response?.[key])) return response[key];
+  }
 
-const toBoardStatusLabel = (rawStatus) => {
-  const key = normalizeStatusKey(rawStatus);
-  if (!key) return "New / Active";
+  if (Array.isArray(response?.data)) return response.data;
 
-  for (const col of BOARD_COLUMN_DEFS) {
-    if (
-      col.aliases.some(
-        (alias) => key === alias || key.includes(alias)
-      )
-    ) {
-      return col.label;
+  for (const key of keys) {
+    if (Array.isArray(response?.data?.[key])) {
+      return response.data[key];
     }
   }
 
-  return rawStatus;
-};
-
-const priorityStyle = {
-  Low: "bg-sky-500/10 text-sky-300",
-  Medium: "bg-amber-500/10 text-amber-300",
-  High: "bg-rose-500/10 text-rose-300",
-  Critical: "bg-red-500/15 text-red-300",
-};
-
-const inputClass =
-  "h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-slate-200 outline-none focus:border-blue-500";
-
-const buttonClass =
-  "rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50";
-
-// Handle common API response structures
-const getResponseList = (response) => {
-  const data = response?.data ?? response;
-
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.tickets)) return data.tickets;
-  if (Array.isArray(data?.results)) return data.results;
-
   return [];
-};
+}
 
-// Normalize API ticket data before displaying it
-const normalizeTicket = (ticket, lookups = {}) => {
-  const { statusMap, priorityMap, projectMap } = lookups;
-
-  const assignee =
-    typeof ticket.assignee === "object"
-      ? ticket.assignee?.name || ticket.assignee?.full_name
-      : ticket.assignee;
-
-  const projectId = ticket.project_id ?? ticket.project?.project_id ?? null;
-  const project =
-    typeof ticket.project === "object"
-      ? ticket.project?.name || ticket.project?.project_name
-      : ticket.project;
-
-  const statusId = ticket.status_id ?? ticket.status?.status_id ?? null;
-  const status =
-    typeof ticket.status === "object"
-      ? ticket.status?.name
-      : ticket.status;
-
-  const priorityId = ticket.priority_id ?? ticket.priority?.priority_id ?? null;
-  const priority =
-    typeof ticket.priority === "object"
-      ? ticket.priority?.name
-      : ticket.priority;
-
-  const resolvedProject =
-    project ||
-    ticket.project_name ||
-    (projectId != null ? projectMap?.get(String(projectId)) : "") ||
-    "—";
-
-  const resolvedStatus = toBoardStatusLabel(
-    status ||
-    (statusId != null ? statusMap?.get(String(statusId)) : "") ||
-    "New / Active"
-  );
-
-  const resolvedPriority =
-    priority ||
-    (priorityId != null ? priorityMap?.get(String(priorityId)) : "") ||
-    "Medium";
-
-  return {
-    ...ticket,
-
-    id: ticket.id ?? ticket.ticket_id,
-    title: ticket.title ?? ticket.name ?? "Untitled ticket",
-    description: ticket.description ?? "",
-
-    project: resolvedProject,
-    status: resolvedStatus,
-    priority: resolvedPriority,
-    assignee: assignee || ticket.assignee_name || "Unassigned",
-
-    ticketType: String(
-      ticket.ticket_type || ticket.type || "TICKET"
-    ).toUpperCase(),
-
-    due:
-      ticket.due_date || ticket.dueDate
-        ? new Date(
-          ticket.due_date || ticket.dueDate
-        ).toLocaleDateString()
-        : "Not set",
-
-    comments: Array.isArray(ticket.comments)
-      ? ticket.comments
-      : [],
-
-    activity: Array.isArray(ticket.activity)
-      ? ticket.activity
-      : [],
-
-    parentId:
-      ticket.parent_ticket_id ??
-      ticket.parent_id ??
-      ticket.parentId ??
-      null,
-  };
-};
-
-function Icon({ name, size = 17 }) {
-  const paths = {
-    search: (
-      <>
-        <circle cx="11" cy="11" r="7" />
-        <path d="m20 20-4-4" />
-      </>
-    ),
-
-    board: (
-      <>
-        <rect x="3" y="4" width="8" height="16" rx="1.5" />
-        <rect x="13" y="4" width="8" height="7" rx="1.5" />
-        <rect x="13" y="13" width="8" height="7" rx="1.5" />
-      </>
-    ),
-
-    table: (
-      <>
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M3 10h18M9 4v16M15 10v10" />
-      </>
-    ),
-
-    plus: <path d="M12 5v14M5 12h14" />,
-
-    close: <path d="m18 6-12 12M6 6l12 12" />,
-
-    calendar: (
-      <>
-        <rect x="3" y="5" width="18" height="16" rx="2" />
-        <path d="M16 3v4M8 3v4M3 10h18" />
-      </>
-    ),
-
-    more: (
-      <>
-        <circle cx="5" cy="12" r="1" fill="currentColor" />
-        <circle cx="12" cy="12" r="1" fill="currentColor" />
-        <circle cx="19" cy="12" r="1" fill="currentColor" />
-      </>
-    ),
-
-    "book-open": (
-      <>
-        <path d="M12 7v14" />
-        <path d="M3 18V5a1 1 0 0 1 1-1h3a5 5 0 0 1 5 5 5 5 0 0 1 5-5h3a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-3a5 5 0 0 0-5 3 5 5 0 0 0-5-3H4a1 1 0 0 1-1-1Z" />
-      </>
-    ),
-
-    users: (
-      <>
-        <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-        <circle cx="10" cy="7" r="4" />
-        <path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-      </>
-    ),
-  };
-
+function getErrorMessage(error) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[name]}
-    </svg>
+    error?.response?.data?.message ||
+    error?.message ||
+    "Something went wrong."
   );
 }
 
-function Badge({ status }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusStyle[status] ||
-        "border-slate-700 bg-slate-800 text-slate-300"
-        }`}
-    >
-      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-      {status}
-    </span>
-  );
+function formatDate(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return String(value).slice(0, 10);
+  }
+
+  return date.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 }
 
-function Priority({ value }) {
-  return (
-    <span
-      className={`rounded-md px-2 py-1 text-[11px] font-semibold ${priorityStyle[value] || "bg-slate-800 text-slate-300"
-        }`}
-    >
-      {value}
-    </span>
-  );
+function formatDateTime(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return String(value);
+
+  return date.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-function TypeBadge({ type }) {
-  const normalizedType = String(type || "TICKET").toUpperCase();
-
-  const styles = {
-    STORY: "border-purple-500/30 bg-purple-500/10 text-purple-300",
-    TASK: "border-blue-500/30 bg-blue-500/10 text-blue-300",
-    TICKET: "border-slate-500/30 bg-slate-500/10 text-slate-300",
-  };
-
-  const labels = {
-    STORY: "Story",
-    TASK: "Task",
-    TICKET: "Ticket",
-  };
-
-  return (
-    <span
-      className={`inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-semibold ${styles[normalizedType] || styles.TICKET
-        }`}
-    >
-      {labels[normalizedType] || "Ticket"}
-    </span>
-  );
+function getInputDate(value) {
+  return value ? String(value).slice(0, 10) : "";
 }
 
-function Avatar({ name = "Unassigned" }) {
-  const initials = String(name)
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
+/* =========================
+   SKELETON
+========================= */
+
+
+function TicketsPageSkeleton() {
+  const tabs = ["All", "Open", "In Progress", "Resolved", "Closed"];
 
   return (
-    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-blue-300/20 bg-gradient-to-br from-blue-500 to-indigo-600 text-[10px] font-semibold text-white">
-      {initials || "NA"}
-    </span>
-  );
-}
+    <div className="w-full min-w-0 space-y-7 text-[#f3f5fb]">
 
-function TicketCard({
-  ticket,
-  children,
-  isDragging = false,
-  onOpen,
-  onDragStart,
-  onDragEnd,
-}) {
-  const completed = children.filter(
-    (child) =>
-      normalizeStatusKey(child.status) === "resolved done" ||
-      normalizeStatusKey(child.status) === "resolved" ||
-      normalizeStatusKey(child.status) === "done"
-  ).length;
+      {/* HEADER */}
+      <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Tickets
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-400">
+            Loading tickets...
+          </p>
+        </div>
 
-  return (
-    <article
-      draggable
-      onDragStart={(event) => onDragStart(event, ticket.id)}
-      onDragEnd={onDragEnd}
-      onClick={() => onOpen(ticket)}
-      className={`cursor-grab rounded-xl border border-[#263650] bg-[#111c31] p-3.5 transition hover:-translate-y-0.5 hover:border-blue-500/60 hover:bg-[#15223a] active:cursor-grabbing ${isDragging ? "opacity-50 ring-2 ring-blue-500/60" : ""
-        }`}
-    >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="min-w-0 break-all text-[11px] font-semibold tracking-wide text-slate-500">
-          {ticket.id}
-        </span>
-        <span className="shrink-0">
-          <Icon name="more" size={16} />
-        </span>
+        <button
+          disabled
+          className="w-full shrink-0 rounded-xl bg-blue-600 px-5 py-3.5 sm:w-auto sm:px-6 sm:py-4
+          text-sm font-semibold text-white opacity-90"
+        >
+          + New ticket
+        </button>
       </div>
 
-      <h3 className="text-sm font-semibold leading-5 text-slate-100">
-        {ticket.title}
-      </h3>
+      {/* STATUS TABS */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tabs.map((tab) => (
+          <button
+            key={tab}
+            disabled
+            className={`rounded-lg border px-4 py-2.5 text-sm font-medium ${
+              tab === "All"
+                ? "border-blue-500 bg-blue-500/15 text-blue-300"
+                : "border-[#243049] bg-[#0f1729] text-slate-400"
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
 
-      <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
-        {ticket.description || "No description added."}
-      </p>
+      {/* FILTERS */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {[1, 2, 3].map((item) => (
+          <Skeleton
+            key={item}
+            className="h-14 w-full rounded-xl"
+          />
+        ))}
+      </div>
 
-      {children.length > 0 && (
-        <div className="mt-3 rounded-lg border border-blue-500/15 bg-blue-500/[0.04] p-2.5">
-          <div className="mb-2 flex justify-between text-[11px]">
-            <span className="font-medium text-blue-200">
-              Child tickets · {children.length}
-            </span>
-            <span className="text-slate-400">
-              {completed}/{children.length} done
-            </span>
+      {/* SEARCH */}
+      <Skeleton className="h-14 w-full rounded-xl" />
+
+      {/* TICKET TABLE */}
+      <section className="overflow-hidden rounded-2xl border border-[#26344e] bg-[#111a2d]">
+
+        {/* TABLE HEADER */}
+        <div className="flex items-center justify-between gap-3 border-b border-[#26344e] px-6 py-6">
+          <div>
+            <h2 className="text-xl font-bold text-white">
+              All tickets
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-500">
+              Manage and track your organization's tickets.
+            </p>
           </div>
 
-          <div className="h-1.5 overflow-hidden rounded-full bg-[#263650]">
-            <div
-              className="h-full rounded-full bg-emerald-500"
-              style={{
-                width: `${(completed / children.length) * 100}%`,
-              }}
-            />
-          </div>
+          <Skeleton className="h-10 w-24 rounded-xl" />
+        </div>
 
-          <div className="mt-2 space-y-1.5">
-            {children.map((child) => (
-              <div
-                key={child.id}
-                className="flex items-center gap-2 text-[11px] text-slate-400"
+        {/* DESKTOP TABLE SKELETON */}
+        <div className="hidden md:block">
+
+          {/* TABLE COLUMNS */}
+          <div className="grid grid-cols-8 gap-4 border-b border-[#26344e] bg-[#0e192d] px-6 py-4">
+            {[
+              "Ticket ID",
+              "Ticket",
+              "Project",
+              "Status",
+              "Priority",
+              "Assignee",
+              "Due date",
+              "Actions",
+            ].map((heading) => (
+              <span
+                key={heading}
+                className="text-xs font-semibold text-slate-500"
               >
-                <span className="text-slate-500">{child.id}</span>
-                <span className="min-w-0 flex-1 truncate">
-                  {child.title}
-                </span>
-                <span>{child.status}</span>
+                {heading}
+              </span>
+            ))}
+          </div>
+
+          {/* LOADING ROWS */}
+          <div className="divide-y divide-[#26344e]">
+            {[1, 2, 3, 4, 5].map((item) => (
+              <div
+                key={item}
+                className="grid grid-cols-8 items-center gap-4 px-6 py-5"
+              >
+                <Skeleton className="h-4 w-16" />
+
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-3 w-24" />
+                </div>
+
+                <Skeleton className="h-4 w-20" />
+
+                <Skeleton className="h-8 w-20 rounded-lg" />
+
+                <Skeleton className="h-8 w-20 rounded-lg" />
+
+                <Skeleton className="h-4 w-20" />
+
+                <Skeleton className="h-4 w-20" />
+
+                <div className="flex gap-2">
+                  <Skeleton className="h-9 w-9 rounded-lg" />
+                  <Skeleton className="h-9 w-9 rounded-lg" />
+                  <Skeleton className="h-9 w-9 rounded-lg" />
+                </div>
               </div>
             ))}
           </div>
         </div>
-      )}
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="rounded-md border border-[#2a3b57] bg-[#0c1628] px-2 py-1 text-[10px] text-slate-400">
-          {ticket.project}
-        </span>
-
-        <div className="flex items-center gap-2">
-          <Priority value={ticket.priority} />
-          <Avatar name={ticket.assignee} />
-        </div>
-      </div>
-
-      <div className="mt-3 flex items-center justify-between border-t border-[#263650] pt-2.5 text-[11px] text-slate-500">
-        <span className="flex items-center gap-1.5">
-          <Icon name="calendar" size={13} />
-          {ticket.due}
-        </span>
-        <span>{ticket.comments.length} comments</span>
-      </div>
-    </article>
-  );
-}
-
-const extractCommentsList = (response) => {
-  if (Array.isArray(response)) return response;
-  if (Array.isArray(response?.data)) return response.data;
-  if (Array.isArray(response?.comments)) return response.comments;
-  if (Array.isArray(response?.data?.comments)) return response.data.comments;
-  if (Array.isArray(response?.results)) return response.results;
-  return [];
-};
-
-const extractCreatedComment = (response) => {
-  const candidate =
-    response?.data?.comment ??
-    response?.comment ??
-    response?.data ??
-    response;
-
-  if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-    if (
-      candidate.content != null ||
-      candidate.text != null ||
-      candidate.comment != null ||
-      candidate.body != null ||
-      candidate.message != null ||
-      candidate.id != null ||
-      candidate.comment_id != null
-    ) {
-      return candidate;
-    }
-  }
-
-  return null;
-};
-
-function TicketDetails({
-  ticket,
-  children = [],
-  statuses = DEFAULT_STATUSES,
-  onClose,
-  onStatusChange,
-  onDelete,
-  onCommentsLoaded,
-}) {
-  const [comments, setComments] = useState(() =>
-    Array.isArray(ticket?.comments) ? ticket.comments : []
-  );
-  const [commentsLoading, setCommentsLoading] = useState(false);
-  const [commentsError, setCommentsError] = useState("");
-  const [commentText, setCommentText] = useState("");
-  const [submittingComment, setSubmittingComment] = useState(false);
-  const [commentError, setCommentError] = useState("");
-  const [commentSuccess, setCommentSuccess] = useState("");
-
-  const ticketId = ticket?.id;
-
-  const fetchComments = useCallback(async () => {
-    if (!ticketId) return;
-
-    try {
-      await Promise.resolve();
-      setCommentsLoading(true);
-      setCommentsError("");
-
-      const response = await getTicketComments(ticketId);
-      const list = extractCommentsList(response);
-
-      setComments(list);
-      onCommentsLoaded?.(ticketId, list);
-    } catch (err) {
-      console.error("Unable to load ticket comments:", err);
-      setCommentsError(
-        err.response?.data?.message ||
-          err.message ||
-          "Unable to load comments."
-      );
-    } finally {
-      setCommentsLoading(false);
-    }
-  }, [ticketId, onCommentsLoaded]);
-
-  useEffect(() => {
-    if (!ticketId) return;
-
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        setCommentsLoading(true);
-        setCommentsError("");
-
-        const response = await getTicketComments(ticketId);
-        if (cancelled) return;
-
-        const list = extractCommentsList(response);
-        setComments(list);
-        onCommentsLoaded?.(ticketId, list);
-      } catch (err) {
-        if (cancelled) return;
-        console.error("Unable to load ticket comments:", err);
-        setCommentsError(
-          err.response?.data?.message ||
-            err.message ||
-            "Unable to load comments."
-        );
-      } finally {
-        if (!cancelled) {
-          setCommentsLoading(false);
-        }
-      }
-    };
-
-    void load();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [ticketId, onCommentsLoaded]);
-
-  useEffect(() => {
-    if (!commentSuccess) return undefined;
-    const timer = setTimeout(() => setCommentSuccess(""), 3000);
-    return () => clearTimeout(timer);
-  }, [commentSuccess]);
-
-  const handleAddComment = async (event) => {
-    event.preventDefault();
-
-    const trimmed = commentText.trim();
-    if (!trimmed || !ticketId || submittingComment) {
-      if (!trimmed) {
-        setCommentError("Please enter a comment before submitting.");
-      }
-      return;
-    }
-
-    try {
-      setSubmittingComment(true);
-      setCommentError("");
-      setCommentSuccess("");
-
-      const response = await addTicketComment(ticketId, trimmed);
-      const created = extractCreatedComment(response);
-
-      const newCommentEntry = {
-        ...(created || {}),
-        comment_id:
-          created?.comment_id ?? created?.id ?? `temp-${Date.now()}`,
-        content:
-          created?.content ??
-          created?.text ??
-          created?.comment ??
-          trimmed,
-        created_at: created?.created_at ?? new Date().toISOString(),
-      };
-
-      setComments((prev) => {
-        const nextList = [...prev, newCommentEntry];
-        onCommentsLoaded?.(ticketId, nextList);
-        return nextList;
-      });
-
-      setCommentText("");
-      setCommentSuccess("Comment added successfully.");
-
-      // Clear GET cache and refresh from backend so server-populated fields sync
-      clearAxiosGetCache();
-      try {
-        const refreshed = await getTicketComments(ticketId);
-        const list = extractCommentsList(refreshed);
-        if (list.length > 0) {
-          setComments(list);
-          onCommentsLoaded?.(ticketId, list);
-        }
-      } catch {
-        // Keep the created comment visible if background refresh fails
-      }
-    } catch (err) {
-      console.error("Unable to add ticket comment:", err);
-      setCommentError(
-        err.response?.data?.message ||
-          err.message ||
-          "Unable to add comment. Please try again."
-      );
-    } finally {
-      setSubmittingComment(false);
-    }
-  };
-
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  if (!ticket) return null;
-
-  const selectStatuses = statuses.some(
-    (s) => normalizeStatusKey(s) === normalizeStatusKey(ticket.status)
-  )
-    ? statuses
-    : [ticket.status, ...statuses].filter(Boolean);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 p-2.5 backdrop-blur-[2px] sm:items-center sm:p-5"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={ticket.title}
-        onClick={(event) => event.stopPropagation()}
-        className="my-auto max-h-[92dvh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#263650] bg-[#0c1527] shadow-2xl lg:max-h-none lg:overflow-visible"
-      >
-        {/* Header */}
-        <div className="border-b border-[#263650] px-4 py-3.5 sm:px-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Badge status={ticket.status} />
-              <Priority value={ticket.priority} />
-              <span className="break-all text-[11px] font-semibold tracking-wide text-slate-500">
-                {ticket.id}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <select
-                value={ticket.status}
-                onChange={(event) =>
-                  onStatusChange(ticket.id, event.target.value)
-                }
-                aria-label="Ticket status"
-                className="h-9 rounded-lg border border-[#2a3b57] bg-[#111c31] px-2.5 text-xs font-medium text-slate-200 outline-none focus:border-blue-500"
-              >
-                {selectStatuses.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                onClick={onClose}
-                className="rounded-lg border border-[#2a3b57] p-1.5 text-slate-400 hover:bg-white/5 hover:text-white"
-                aria-label="Close details"
-              >
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-          </div>
-
-          <h2 className="mt-2.5 break-words text-lg font-bold text-white sm:text-xl">
-            {ticket.title}
-          </h2>
-        </div>
-
-        {/* Centered 2-column Body (no inner scrollbar) */}
-        <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-[1.05fr_1fr]">
-          {/* Left Column: Details, Child Tasks, Delete */}
-          <div className="space-y-3.5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-[#263650] bg-[#111c31] p-3.5">
-                <p className="text-[11px] text-slate-500">Assignee</p>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <Avatar name={ticket.assignee} />
-                  <span className="truncate text-sm text-slate-200">
-                    {ticket.assignee}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#263650] bg-[#111c31] p-3.5">
-                <p className="text-[11px] text-slate-500">Project</p>
-                <p className="mt-2 truncate text-sm font-medium text-slate-200">
-                  {ticket.project}
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[#263650] bg-[#111c31] p-3.5">
-              <p className="text-xs font-semibold text-slate-400">
-                Description
-              </p>
-              <p className="mt-1.5 text-sm leading-6 text-slate-300">
-                {ticket.description || "No description added."}
-              </p>
-            </div>
-
-            {/* Child Tasks - shown when a parent Story is opened */}
-            {children.length > 0 && (
-              <div className="rounded-xl border border-blue-500/20 bg-[#111c31] p-3.5">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <p className="text-xs font-semibold text-blue-300">
-                    Child Tasks
-                  </p>
-                  <span className="rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] text-blue-300">
-                    {children.length} Tasks
-                  </span>
-                </div>
-
-                <div className="space-y-2">
-                  {children.map((child) => (
-                    <div
-                      key={child.id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-[#263650] bg-[#0c1628] px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-slate-200">
-                          {child.title}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          Assigned to: {child.assignee}
-                        </p>
-                      </div>
-
-                      <div className="shrink-0">
-                        <Badge status={child.status} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/20 bg-rose-500/[0.04] px-4 py-3">
-              <div>
-                <p className="text-xs font-semibold text-rose-300">
-                  Delete ticket
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  This action will remove this ticket.
-                </p>
-              </div>
-              <button
-                onClick={() => onDelete(ticket)}
-                className="shrink-0 rounded-lg border border-rose-500/30 px-3.5 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/10"
-              >
-                Delete ticket
-              </button>
-            </div>
-          </div>
-
-          {/* Right Column: Comments + Add Comment */}
-          <div className="flex flex-col justify-between rounded-xl border border-[#263650] bg-[#111c31] p-4">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-slate-400">
-                  Comments
-                </p>
-
-                {comments.length > 0 && (
-                  <span className="text-[11px] text-slate-500">
-                    {comments.length}
-                  </span>
-                )}
-              </div>
-
-              {commentsLoading && comments.length === 0 ? (
-                <p className="mt-3 text-sm text-slate-500">
-                  Loading comments...
-                </p>
-              ) : commentsError && comments.length === 0 ? (
-                <div className="mt-3 flex items-center justify-between gap-3">
-                  <p className="text-sm text-rose-300">{commentsError}</p>
-                  <button
-                    type="button"
-                    onClick={fetchComments}
-                    className="shrink-0 text-xs font-semibold text-blue-400 hover:text-blue-300"
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : comments.length ? (
-                <div className="mt-3 space-y-2">
-                  {comments.map((comment, index) => {
-                    const author =
-                      comment.user?.name ||
-                      comment.author?.name ||
-                      comment.author_name ||
-                      comment.user_name ||
-                      "";
-                    const timestamp = comment.created_at || comment.createdAt;
-                    const body =
-                      comment.content ||
-                      comment.text ||
-                      comment.comment ||
-                      comment.body ||
-                      comment.message ||
-                      "";
-
-                    return (
-                      <div
-                        key={comment.comment_id || comment.id || index}
-                        className="rounded-lg border border-[#263650] bg-[#0c1628] px-3 py-2.5"
-                      >
-                        {(author || timestamp) && (
-                          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                            <span className="font-medium text-slate-300">
-                              {author || "Member"}
-                            </span>
-                            {timestamp && (
-                              <span>
-                                {new Date(timestamp).toLocaleString()}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        <p className="break-words text-sm text-slate-300">
-                          {body}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="mt-3 text-sm text-slate-500">
-                  No comments available.
-                </p>
-              )}
-            </div>
-
-            {/* Add Comment Form */}
-            <form
-              onSubmit={handleAddComment}
-              className="mt-4 border-t border-[#263650] pt-3.5"
+        {/* MOBILE CARD SKELETON */}
+        <div className="grid gap-3 p-4 md:hidden">
+          {[1, 2, 3, 4].map((item) => (
+            <div
+              key={item}
+              className="rounded-xl border border-[#26344e] bg-[#0d172a] p-4"
             >
-              <label
-                htmlFor="ticket-comment-input"
-                className="mb-1.5 block text-xs font-semibold text-slate-400"
-              >
-                Add a comment
-              </label>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1 space-y-3">
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-3 w-1/2" />
+                </div>
 
-              <textarea
-                id="ticket-comment-input"
-                value={commentText}
-                onChange={(event) => {
-                  setCommentText(event.target.value);
-                  if (commentError) setCommentError("");
-                  if (commentSuccess) setCommentSuccess("");
-                }}
-                rows={2}
-                disabled={submittingComment}
-                placeholder="Write a comment..."
-                className="w-full resize-none rounded-xl border border-[#2a3b57] bg-[#0c1628] px-3 py-2 text-sm text-slate-200 outline-none placeholder:text-slate-500 focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
-              />
-
-              {commentError && (
-                <p role="alert" className="mt-1.5 text-xs text-rose-300">
-                  {commentError}
-                </p>
-              )}
-
-              {commentSuccess && (
-                <p role="status" className="mt-1.5 text-xs text-emerald-400">
-                  {commentSuccess}
-                </p>
-              )}
-
-              <div className="mt-2.5 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={submittingComment || !commentText.trim()}
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {submittingComment ? "Adding..." : "Add comment"}
-                </button>
+                <Skeleton className="h-7 w-20 rounded-full" />
               </div>
-            </form>
-          </div>
+
+              <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[#26344e] pt-4">
+                <Skeleton className="h-8 w-24" />
+                <Skeleton className="h-8 w-24" />
+              </div>
+
+              <div className="mt-4 flex justify-end gap-2 border-t border-[#26344e] pt-4">
+                <Skeleton className="h-9 w-9 rounded-lg" />
+                <Skeleton className="h-9 w-9 rounded-lg" />
+                <Skeleton className="h-9 w-9 rounded-lg" />
+              </div>
+            </div>
+          ))}
         </div>
-      </div>
+
+      </section>
     </div>
   );
 }
 
-function TicketActivity({ tickets }) {
-  const activities = [...tickets]
-    .filter((ticket) => ticket.created_at)
-    .sort(
-      (a, b) =>
-        new Date(b.created_at).getTime() -
-        new Date(a.created_at).getTime()
+/* =========================
+   ACTION ICONS
+========================= */
+
+function ActionIcon({ type, size = 16 }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true,
+  };
+
+  if (type === "view") {
+    return (
+      <svg {...common}>
+        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
     );
+  }
+
+  if (type === "edit") {
+    return (
+      <svg {...common}>
+        <path d="m15 5 4 4" />
+        <path d="M4 20l4.2-.9L19 8.3a2.1 2.1 0 0 0-3-3L5.2 16.1 4 20Z" />
+      </svg>
+    );
+  }
+
+  if (type === "delete") {
+    return (
+      <svg {...common}>
+        <path d="M3 6h18" />
+        <path d="M8 6V4h8v2" />
+        <path d="m19 6-1 14H6L5 6" />
+        <path d="M10 11v5M14 11v5" />
+      </svg>
+    );
+  }
+
+  return null;
+}
+
+/* =========================
+   BADGES
+========================= */
+
+function StatusBadge({ status }) {
+  const normalized = String(status || "").toLowerCase();
+
+  let style = "bg-slate-700/50 text-slate-300";
+
+  if (normalized === "open") {
+    style = "bg-blue-500/15 text-blue-300";
+  } else if (normalized.includes("progress")) {
+    style = "bg-amber-500/15 text-amber-300";
+  } else if (normalized === "resolved") {
+    style = "bg-emerald-500/15 text-emerald-300";
+  } else if (normalized === "closed") {
+    style = "bg-slate-600/30 text-slate-300";
+  }
 
   return (
-    <section className="rounded-2xl border border-[#263650] bg-[#101a2d] p-4 sm:p-6">
-      <div className="mb-6">
-        <h2 className="text-lg font-bold text-white">
-          Recent Ticket Activity
-        </h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Track recently created tickets, stories and tasks.
-        </p>
-      </div>
-
-      {activities.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[#34445f] py-14 text-center">
-          <p className="text-sm font-medium text-slate-300">
-            No activity available yet.
-          </p>
-          <p className="mt-2 text-xs text-slate-500">
-            Newly created tickets will appear here.
-          </p>
-        </div>
-      ) : (
-        <div className="relative ml-2 space-y-6 border-l border-[#34445f] pl-4 sm:pl-6">
-          {activities.map((ticket) => {
-            const creator = ticket.creator?.name || "Unknown user";
-            const date = new Date(ticket.created_at);
-
-            return (
-              <article key={ticket.id} className="relative">
-                <span className="absolute -left-[23px] top-1 flex h-3 w-3 rounded-full border-2 border-blue-400 bg-[#101a2d] sm:-left-[31px]" />
-
-                <div className="rounded-xl border border-[#263650] bg-[#111c31] p-4 transition hover:border-blue-500/40">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-md bg-blue-500/10 px-2.5 py-1 text-[11px] font-semibold text-blue-300">
-                      {ticket.ticket_type || "TICKET"}
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      {Number.isNaN(date.getTime())
-                        ? "Date unavailable"
-                        : date.toLocaleString()}
-                    </span>
-                  </div>
-
-                  <h3 className="mt-3 break-words text-sm font-semibold text-white">
-                    {ticket.title}
-                  </h3>
-
-                  <p className="mt-2 text-xs text-slate-400">
-                    <span className="text-blue-300">{creator}</span>
-                    {" created this "}
-                    {(ticket.ticket_type || "ticket").toLowerCase()}.
-                  </p>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                    <span className="rounded-md bg-[#0c1628] px-2.5 py-1">
-                      {ticket.project}
-                    </span>
-                    <span className="break-all rounded-md bg-[#0c1628] px-2.5 py-1">
-                      {ticket.id}
-                    </span>
-                    <span className="rounded-md bg-[#0c1628] px-2.5 py-1">
-                      {ticket.status}
-                    </span>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
+    <span className={`inline-flex whitespace-nowrap items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${style}`}>
+      <span className="h-2 w-2 rounded-full bg-current" />
+      {status || "Unknown"}
+    </span>
   );
 }
 
+function PriorityBadge({ priority }) {
+  const normalized = String(priority || "").toLowerCase();
+
+  let style = "bg-slate-700/50 text-slate-300";
+
+  if (normalized === "critical") {
+    style = "bg-rose-500/15 text-rose-300";
+  } else if (normalized === "high") {
+    style = "bg-red-500/15 text-red-300";
+  } else if (normalized === "medium") {
+    style = "bg-amber-500/15 text-amber-300";
+  } else if (normalized === "low") {
+    style = "bg-blue-500/15 text-blue-300";
+  }
+
+  return (
+    <span className={`inline-flex whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold ${style}`}>
+      {priority || "Unknown"}
+    </span>
+  );
+}
+
+/* =========================
+   MAIN PAGE
+========================= */
+
 export default function TicketsPage() {
-  const initialTicketsSnap = workspaceStore.getSnapshot("tickets");
-  const initialStatusesSnap = workspaceStore.getSnapshot("statuses");
-  const initialPrioritiesSnap = workspaceStore.getSnapshot("priorities");
-  const initialProjectsSnap = workspaceStore.getSnapshot("projects");
+  const [tickets, setTickets] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [priorities, setPriorities] = useState([]);
+  const [employees, setEmployees] = useState([]);
 
-  const [rawTickets, setRawTickets] = useState(() =>
-    Array.isArray(initialTicketsSnap?.data) ? initialTicketsSnap.data : []
-  );
-  const [backendStatuses, setBackendStatuses] = useState(() =>
-    Array.isArray(initialStatusesSnap?.data) ? initialStatusesSnap.data : []
-  );
-  const [backendPriorities, setBackendPriorities] = useState(() =>
-    Array.isArray(initialPrioritiesSnap?.data) ? initialPrioritiesSnap.data : []
-  );
-  const [backendProjects, setBackendProjects] = useState(() =>
-    Array.isArray(initialProjectsSnap?.data) ? initialProjectsSnap.data : []
-  );
-  const [loading, setLoading] = useState(() => !initialTicketsSnap);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
 
-  const [workItemCounts, setWorkItemCounts] = useState({
-    stories: 0,
-    tasks: 0,
-    employees: 0,
-  });
+  const [pageError, setPageError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
-  const [activeTab, setActiveTab] = useState("Tickets");
-  const [view, setView] = useState("Table");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingTicket, setEditingTicket] = useState(null);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [ticketToDelete, setTicketToDelete] = useState(null);
 
   const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search);
-  const [project, setProject] = useState("All Projects");
-  const [priority, setPriority] = useState("All Priorities");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
+  const [statusTab, setStatusTab] = useState("All");
 
-  const [selectedTicket, setSelectedTicket] = useState(null);
-  const [expandedStories, setExpandedStories] = useState({});
-  const [draggedId, setDraggedId] = useState(null);
-  const [dragOver, setDragOver] = useState("");
+  const [form, setForm] = useState(initialForm);
 
-  const [showCreate, setShowCreate] = useState(false);
-  const [saving, setSaving] = useState(false);
+  // const loadData = async (showLoader = true) => {
+  //   if (showLoader) setLoading(true);
+  //   setPageError("");
 
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [newProject, setNewProject] = useState("");
-  const [newPriority, setNewPriority] = useState("Medium");
-  const [newStatus, setNewStatus] = useState("New / Active");
+  //   try {
+  //     const [
+  //       ticketResponse,
+  //       projectResponse,
+  //       statusResponse,
+  //       priorityResponse,
+  //       employeeResponse,
+  //     ] = await Promise.all([
+  //       getTickets(),
+  //       getProjects(),
+  //       getStatuses(),
+  //       getPriorities(),
+  //       getEmployees(),
+  //     ]);
 
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
+  //     setTickets(getArray(ticketResponse, ["tickets"]));
+  //     setProjects(getArray(projectResponse, ["projects"]));
+  //     setStatuses(getArray(statusResponse, ["statuses"]));
+  //     setPriorities(getArray(priorityResponse, ["priorities"]));
+  //     setEmployees(getArray(employeeResponse, ["employees"]));
+  //   } catch (error) {
+  //     setPageError(getErrorMessage(error));
+  //   } finally {
+  //     if (showLoader) setLoading(false);
+  //   }
+  // };
+const loadData = async (showLoader = true) => {
+  if (showLoader) setLoading(true);
+  setPageError("");
 
-  const {
-    statusMap,
-    resolveStatusPayload,
-    priorityMap,
-    priorityIdByName,
-    projectMap,
-    projectIdByName,
-    statusOptions,
-    boardColumns,
-    priorityOptions,
-  } = useMemo(() => {
-    const sMap = new Map();
-    const sIdByName = new Map();
-    for (const s of backendStatuses) {
-      const id = s.status_id ?? s.id;
-      const name = s.status_name ?? s.name;
-      if (id != null && name) {
-        sMap.set(String(id), name);
-        sIdByName.set(normalizeStatusKey(name), { id, name });
-      }
-    }
+  try {
+    const [ticketList, projectList, statusList, priorityList, employeeList] =
+      await Promise.all([
+        workspaceStore.loadTickets(),
+        workspaceStore.loadProjects(),
+        workspaceStore.loadStatuses(),
+        workspaceStore.loadPriorities(),
+        workspaceStore.loadEmployees(),
+      ]);
 
-    const resolveStatus = (targetLabel) => {
-      const key = normalizeStatusKey(targetLabel);
-      const direct = sIdByName.get(key);
-      if (direct) return direct;
-
-      const def = BOARD_COLUMN_DEFS.find(
-        (col) => normalizeStatusKey(col.label) === key
-      );
-      if (def) {
-        for (const alias of def.aliases) {
-          const match = sIdByName.get(alias);
-          if (match) return match;
-        }
-        for (const [k, val] of sIdByName.entries()) {
-          if (def.aliases.some((alias) => k.includes(alias))) {
-            return val;
-          }
-        }
-      }
-
-      return { id: null, name: targetLabel };
-    };
-
-    const pMap = new Map();
-    const pIdByName = new Map();
-    for (const p of backendPriorities) {
-      const id = p.priority_id ?? p.id;
-      const name = p.priority_name ?? p.name;
-      if (id != null && name) {
-        pMap.set(String(id), name);
-        pIdByName.set(normalizeStatusKey(name), id);
-      }
-    }
-
-    const prMap = new Map();
-    const prIdByName = new Map();
-    for (const pr of backendProjects) {
-      const id = pr.project_id ?? pr.id;
-      const name = pr.project_name ?? pr.name;
-      if (id != null && name) {
-        prMap.set(String(id), name);
-        prIdByName.set(normalizeStatusKey(name), id);
-      }
-    }
-
-    const hasClosed =
-      sIdByName.has("closed") ||
-      rawTickets.some(
-        (t) =>
-          normalizeStatusKey(
-            typeof t.status === "object" ? t.status?.name : t.status
-          ) === "closed"
-      );
-
-    const cols = BOARD_COLUMN_DEFS.filter(
-      (col) => col.label !== "Closed" || hasClosed
-    );
-
-    const sOpts = cols.map((c) => c.label);
-
-    const pOpts = backendPriorities.length
-      ? backendPriorities
-        .map((p) => p.priority_name ?? p.name)
-        .filter(Boolean)
-      : ["Low", "Medium", "High", "Critical"];
-
-    return {
-      statusMap: sMap,
-      resolveStatusPayload: resolveStatus,
-      priorityMap: pMap,
-      priorityIdByName: pIdByName,
-      projectMap: prMap,
-      projectIdByName: prIdByName,
-      statusOptions: sOpts,
-      boardColumns: cols,
-      priorityOptions: pOpts,
-    };
-  }, [backendStatuses, backendPriorities, backendProjects, rawTickets]);
-
-  const tickets = useMemo(
-    () =>
-      rawTickets.map((t) =>
-        normalizeTicket(t, { statusMap, priorityMap, projectMap })
-      ),
-    [rawTickets, statusMap, priorityMap, projectMap]
-  );
-
-  const loadTickets = useCallback(
-    async ({ force = false, silent = false } = {}) => {
-      try {
-        await Promise.resolve();
-        if (!silent) setLoading(true);
-        setError("");
-
-        const [list, statusList, priorityList, projectList] = await Promise.all([
-          workspaceStore.loadTickets({ force }),
-          workspaceStore.loadStatuses({ force }).catch(() => []),
-          workspaceStore.loadPriorities({ force }).catch(() => []),
-          workspaceStore.loadProjects({ force }).catch(() => []),
-        ]);
-
-        const records = Array.isArray(list) ? list : getResponseList(list);
-        setRawTickets(records);
-        if (Array.isArray(statusList) && statusList.length) {
-          setBackendStatuses(statusList);
-        }
-        if (Array.isArray(priorityList) && priorityList.length) {
-          setBackendPriorities(priorityList);
-        }
-        if (Array.isArray(projectList) && projectList.length) {
-          setBackendProjects(projectList);
-        }
-      } catch (err) {
-        console.error("Unable to load tickets:", err);
-
-        setError(
-          err.response?.data?.message ||
-          err.message ||
-          "Unable to load tickets. Please try again."
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
-
+    setTickets(ticketList);
+    setProjects(projectList);
+    setStatuses(statusList);
+    setPriorities(priorityList);
+    setEmployees(employeeList);
+  } catch (error) {
+    setPageError(getErrorMessage(error));
+  } finally {
+    if (showLoader) setLoading(false);
+  }
+};
   useEffect(() => {
-    const snap = workspaceStore.getSnapshot("tickets");
-    const statusesSnap = workspaceStore.getSnapshot("statuses");
-    const prioritiesSnap = workspaceStore.getSnapshot("priorities");
-    const projectsSnap = workspaceStore.getSnapshot("projects");
+    loadData();
+  }, []);
 
-    if (
-      !snap ||
-      snap.isStale ||
-      !statusesSnap ||
-      statusesSnap.isStale ||
-      !prioritiesSnap ||
-      prioritiesSnap.isStale ||
-      !projectsSnap ||
-      projectsSnap.isStale
-    ) {
-      const id = setTimeout(() => {
-        void loadTickets({ silent: Boolean(snap) });
-      }, 0);
-      return () => clearTimeout(id);
-    }
-  }, [loadTickets, activeTab]);
+  const getTicketId = (ticket) =>
+    ticket?.ticket_id ?? ticket?.id;
 
-  const projects = useMemo(
-    () => [
-      "All Projects",
-      ...new Set(
-        tickets
-          .map((ticket) => ticket.project)
-          .filter((p) => p && p !== "—")
-      ),
-    ],
-    [tickets]
-  );
+  const getEmployeeName = (userId) => {
+    if (!userId) return "Unassigned";
 
-  const visible = useMemo(() => {
-    const query = deferredSearch.toLowerCase();
-    return tickets.filter((ticket) => {
-      if (project !== "All Projects" && ticket.project !== project) {
-        return false;
-      }
-      if (priority !== "All Priorities" && ticket.priority !== priority) {
-        return false;
-      }
-      if (!query) return true;
-
-      const searchText = [
-        ticket.id,
-        ticket.title,
-        ticket.description,
-        ticket.project,
-        ticket.assignee,
-        ticket.ticketType,
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      return searchText.includes(query);
-    });
-  }, [tickets, deferredSearch, project, priority]);
-
-  const childrenByParentId = useMemo(() => {
-    const map = new Map();
-    for (const ticket of tickets) {
-      if (!ticket.parentId) continue;
-      const key = String(ticket.parentId);
-      const list = map.get(key);
-      if (list) list.push(ticket);
-      else map.set(key, [ticket]);
-    }
-    return map;
-  }, [tickets]);
-
-  // Get child tickets for a parent Story in O(1)
-  const getChildTickets = (parentId) =>
-    childrenByParentId.get(String(parentId)) || [];
-
-  // Expand / collapse Story rows in the Tickets Table
-  const toggleStory = (storyId) => {
-    setExpandedStories((previous) => ({
-      ...previous,
-      [storyId]: !previous[storyId],
-    }));
-  };
-
-  const roots = useMemo(
-    () => visible.filter((ticket) => !ticket.parentId),
-    [visible]
-  );
-
-  const {
-    totalTicketsCount,
-    newActiveTickets,
-    inProgressTickets,
-    resolvedTickets,
-    closedTickets,
-  } = useMemo(() => {
-    let newActive = 0;
-    let inProgress = 0;
-    let resolved = 0;
-    let closed = 0;
-
-    for (const ticket of tickets) {
-      const label = toBoardStatusLabel(ticket.status);
-      if (label === "New / Active") newActive += 1;
-      else if (label === "In Progress") inProgress += 1;
-      else if (label === "Resolved / Done") resolved += 1;
-      else if (label === "Closed") closed += 1;
-    }
-
-    return {
-      totalTicketsCount: tickets.length,
-      newActiveTickets: newActive,
-      inProgressTickets: inProgress,
-      resolvedTickets: resolved,
-      closedTickets: closed,
-    };
-  }, [tickets]);
-
-  const handleCreateTicket = async (event) => {
-    event.preventDefault();
-
-    if (!title.trim()) return;
-
-    try {
-      setSaving(true);
-      setNotice("");
-
-      const matchedProjectId =
-        projectIdByName.get(normalizeStatusKey(newProject)) ||
-        (backendProjects.some(
-          (p) => String(p.project_id ?? p.id) === String(newProject)
-        )
-          ? newProject
-          : undefined);
-      const resolvedStatus = resolveStatusPayload(newStatus);
-      const matchedPriorityId = priorityIdByName.get(
-        normalizeStatusKey(newPriority)
-      );
-
-      await createTicket({
-        title: title.trim(),
-        description: description.trim(),
-        ticket_type: "TICKET",
-        ...(matchedProjectId
-          ? { project_id: matchedProjectId }
-          : newProject.trim()
-            ? { project: newProject.trim() }
-            : {}),
-        ...(resolvedStatus.id
-          ? { status_id: resolvedStatus.id }
-          : { status: resolvedStatus.name }),
-        ...(matchedPriorityId
-          ? { priority_id: matchedPriorityId }
-          : { priority: newPriority }),
-      });
-
-      setShowCreate(false);
-      setTitle("");
-      setDescription("");
-      setNewProject("");
-      setNewPriority("Medium");
-      setNewStatus("New / Active");
-
-      setNotice("Ticket created successfully.");
-      workspaceStore.invalidate(["tickets", "workItems", "dashboard"]);
-      clearAxiosGetCache();
-      await loadTickets({ force: true, silent: true });
-    } catch (err) {
-      console.error("Unable to create ticket:", err);
-
-      setNotice(
-        err.response?.data?.message ||
-        err.message ||
-        "Unable to create ticket."
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const changeStatus = async (ticketId, targetStatus) => {
-    const displayLabel = toBoardStatusLabel(targetStatus);
-    const currentTicket = tickets.find(
-      (t) => String(t.id) === String(ticketId)
+    const employee = employees.find(
+      (item) => String(item.user_id) === String(userId)
     );
-    if (
-      currentTicket &&
-      normalizeStatusKey(currentTicket.status) ===
-      normalizeStatusKey(displayLabel)
-    ) {
+
+    return employee?.name || "Employee not found";
+  };
+
+  const getStatusName = (ticket) => {
+    if (typeof ticket.status === "string") return ticket.status;
+
+    return (
+      ticket.status?.name ||
+      statuses.find(
+        (item) => String(item.status_id) === String(ticket.status_id)
+      )?.name ||
+      "Unknown"
+    );
+  };
+
+  const getPriorityName = (ticket) => {
+    if (typeof ticket.priority === "string") return ticket.priority;
+
+    return (
+      ticket.priority?.name ||
+      priorities.find(
+        (item) => String(item.priority_id) === String(ticket.priority_id)
+      )?.name ||
+      "Unknown"
+    );
+  };
+
+  const getProjectName = (ticket) => {
+    const project = projects.find(
+      (item) => String(item.project_id) === String(ticket.project_id)
+    );
+
+    return (
+      ticket.project?.name ||
+      ticket.project?.project_name ||
+      project?.name ||
+      project?.project_name ||
+      "Unknown"
+    );
+  };
+
+  const getTicketNumber = (ticket) => {
+    const id = getTicketId(ticket);
+
+    return (
+      ticket.ticket_number ||
+      ticket.ticket_code ||
+      (id != null ? `TCK-${String(id).slice(0, 8)}` : "—")
+    );
+  };
+
+  const getOrganizationName = (ticket) =>
+    ticket.organization?.name ||
+    ticket.organization?.organization_name ||
+    ticket.organization_name ||
+    "Organization name unavailable";
+
+  const filteredTickets = useMemo(() => {
+    return tickets.filter((ticket) => {
+      const searchText = search.toLowerCase().trim();
+
+      const matchesSearch =
+        !searchText ||
+        [
+          ticket.ticket_number,
+          ticket.ticket_code,
+          ticket.title,
+          ticket.description,
+          getProjectName(ticket),
+          getEmployeeName(ticket.assigned_to),
+          getStatusName(ticket),
+          getPriorityName(ticket),
+        ].some((value) =>
+          String(value || "").toLowerCase().includes(searchText)
+        );
+
+      const matchesStatus =
+        !statusFilter ||
+        String(ticket.status_id) === String(statusFilter) ||
+        String(ticket.status?.status_id) === String(statusFilter);
+
+      const matchesPriority =
+        !priorityFilter ||
+        String(ticket.priority_id) === String(priorityFilter) ||
+        String(ticket.priority?.priority_id) === String(priorityFilter);
+
+      const matchesProject =
+        !projectFilter ||
+        String(ticket.project_id) === String(projectFilter) ||
+        String(ticket.project?.project_id) === String(projectFilter);
+
+      const normalizedStatus = getStatusName(ticket).toLowerCase().trim();
+
+      const matchesTab =
+        statusTab === "All" ||
+        (statusTab === "Open" && normalizedStatus === "open") ||
+        (statusTab === "In Progress" &&
+          ["in progress", "in-progress", "in_progress"].includes(normalizedStatus)) ||
+        (statusTab === "Resolved" && normalizedStatus === "resolved") ||
+        (statusTab === "Closed" && normalizedStatus === "closed");
+
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesPriority &&
+        matchesProject &&
+        matchesTab
+      );
+    });
+  }, [
+    tickets,
+    projects,
+    statuses,
+    priorities,
+    employees,
+    search,
+    statusFilter,
+    priorityFilter,
+    projectFilter,
+    statusTab,
+  ]);
+
+  const updateField = (event) => {
+    const { name, value } = event.target;
+    setForm((previous) => ({ ...previous, [name]: value }));
+  };
+
+  const openCreateModal = () => {
+    setEditingTicket(null);
+    setForm(initialForm);
+    setPageError("");
+    setModalOpen(true);
+  };
+
+  const openEditModal = (ticket) => {
+    setEditingTicket(ticket);
+
+    setForm({
+      project_id: ticket.project_id ?? ticket.project?.project_id ?? "",
+      title: ticket.title || "",
+      description: ticket.description || "",
+      status_id: ticket.status_id ?? ticket.status?.status_id ?? "",
+      priority_id: ticket.priority_id ?? ticket.priority?.priority_id ?? "",
+      assigned_to: ticket.assigned_to ?? "",
+      due_date: getInputDate(ticket.due_date),
+    });
+
+    setSelectedTicket(null);
+    setPageError("");
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    if (submitting) return;
+
+    setModalOpen(false);
+    setEditingTicket(null);
+    setForm(initialForm);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setPageError("");
+    setSuccessMessage("");
+
+    if (!form.project_id || !form.status_id || !form.priority_id) {
+      setPageError("Please select a project, status, and priority.");
       return;
     }
 
-    const previousRawTickets = rawTickets;
-    const previousSelected = selectedTicket;
+    if (!form.title.trim()) {
+      setPageError("Please enter a ticket title.");
+      return;
+    }
+
+    const payload = {
+      project_id: form.project_id,
+      title: form.title.trim(),
+      description: form.description.trim(),
+      status_id: form.status_id,
+      priority_id: form.priority_id,
+      assigned_to: form.assigned_to || null,
+      due_date: form.due_date || null,
+    };
+
+    setSubmitting(true);
 
     try {
-      setNotice("");
+      if (editingTicket) {
+        const ticketId = getTicketId(editingTicket);
 
-      const resolved = resolveStatusPayload(displayLabel);
-      const payload = resolved.id
-        ? { status_id: resolved.id }
-        : { status: displayLabel };
+        if (ticketId == null) {
+          throw new Error("Ticket ID is missing.");
+        }
 
-      // Optimistically move card immediately while updating backend
-      setRawTickets((old) =>
-        old.map((ticket) =>
-          String(ticket.id ?? ticket.ticket_id) === String(ticketId)
-            ? {
-              ...ticket,
-              status: {
-                ...(typeof ticket.status === "object" ? ticket.status : {}),
-                name: resolved.name || displayLabel,
-                ...(resolved.id ? { status_id: resolved.id } : {}),
-              },
-              ...(resolved.id ? { status_id: resolved.id } : {}),
-            }
-            : ticket
-        )
-      );
+        await updateTicketAPI(ticketId, payload);
+        setSuccessMessage("Ticket updated successfully.");
+      } else {
+        await createTicketAPI(payload);
+        setSuccessMessage("Ticket created successfully.");
+      }
 
-      setSelectedTicket((old) =>
-        old && String(old.id) === String(ticketId)
-          ? {
-            ...old,
-            status: displayLabel,
-            ...(resolved.id ? { status_id: resolved.id } : {}),
-          }
-          : old
-      );
+      setModalOpen(false);
+      setEditingTicket(null);
+      setForm(initialForm);
 
-      await updateTicket(ticketId, payload);
-
-      workspaceStore.invalidate(["tickets", "workItems", "dashboard"]);
-      clearAxiosGetCache();
-      void loadTickets({ force: true, silent: true });
-    } catch (err) {
-      console.error("Unable to update ticket status:", err);
-      setRawTickets(previousRawTickets);
-      setSelectedTicket(previousSelected);
-
-      setNotice(
-        err.response?.data?.message ||
-        err.message ||
-        "Unable to update ticket status."
-      );
+      await loadData(false);
+    } catch (error) {
+      setPageError(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
     }
   };
 
+  const openDeleteModal = (ticket) => {
+    setPageError("");
+    setTicketToDelete(ticket);
+  };
+
   const handleDeleteTicket = async () => {
-    if (!deleteTarget) return;
+    if (!ticketToDelete) return;
+
+    const ticketId = getTicketId(ticketToDelete);
+
+    if (ticketId == null || ticketId === "") {
+      setPageError("Ticket ID is missing.");
+      return;
+    }
+
+    setPageError("");
+    setSuccessMessage("");
+    setDeletingId(ticketId);
 
     try {
-      setDeleting(true);
+      await deleteTicket(ticketId);
 
-      await deleteTicket(deleteTarget.id);
-
-      setRawTickets((old) =>
-        old.filter(
-          (ticket) =>
-            String(ticket.id ?? ticket.ticket_id) !== String(deleteTarget.id)
+      setTickets((previous) =>
+        previous.filter(
+          (item) => String(getTicketId(item)) !== String(ticketId)
         )
       );
 
       setSelectedTicket(null);
-      setDeleteTarget(null);
-      setNotice("Ticket deleted successfully.");
-      workspaceStore.invalidate(["tickets", "workItems", "dashboard"]);
-      clearAxiosGetCache();
-    } catch (err) {
-      console.error("Unable to delete ticket:", err);
-
-      setNotice(
-        err.response?.data?.message ||
-        err.message ||
-        "Unable to delete ticket."
-      );
+      setTicketToDelete(null);
+      setSuccessMessage("Ticket deleted successfully.");
+    } catch (error) {
+      setPageError(getErrorMessage(error));
     } finally {
-      setDeleting(false);
+      setDeletingId(null);
     }
   };
 
-  const handleDrop = async (event, status) => {
-    event.preventDefault();
+  // const inputClass =
+  //   "h-14 w-full min-w-0 rounded-xl border border-[#26344e] bg-[#111a2d] px-5 py-3 text-base text-slate-100 outline-none placeholder:text-slate-500 transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500";
+   const inputClass =
+  "h-12 w-full min-w-0 rounded-xl border border-[#26344e] bg-[#111a2d] px-4 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500";
+  const labelClass =
+    "mb-2 block text-sm font-semibold text-slate-400";
 
-    const id =
-      event.dataTransfer.getData("text/plain") || draggedId;
+  const actionButtonClass =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#26344e] bg-[#111a2d] text-slate-300 transition hover:border-blue-500 hover:bg-blue-500/10 hover:text-blue-300";
 
-    if (id) {
-      await changeStatus(id, status);
-    }
+  const deleteButtonClass =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#26344e] bg-[#111a2d] text-slate-300 transition hover:border-rose-500 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-40";
 
-    setDraggedId(null);
-    setDragOver("");
-  };
-
-  const handleCommentsLoaded = useCallback((ticketId, list) => {
-    setRawTickets((old) =>
-      old.map((ticket) =>
-        String(ticket.id ?? ticket.ticket_id) === String(ticketId)
-          ? { ...ticket, comments: list }
-          : ticket
-      )
-    );
-  }, []);
+  const tabs = ["All", "Open", "In Progress", "Resolved", "Closed"];
 
   return (
-    <div className="min-h-screen w-full min-w-0 bg-[#080e1b] p-0 text-slate-100 sm:p-3 lg:p-5 xl:p-6">
-      <div className="mx-auto w-full max-w-[1700px] min-w-0">
-
-        {/* Page Header */}
-        <header className="mb-6 flex min-w-0 flex-col justify-between gap-4 lg:mb-7 lg:flex-row lg:items-start">
-          <div className="min-w-0">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-blue-400">
-              Workspace / Manage
-            </p>
-
-            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Tickets
-            </h1>
-
-            <p className="mt-2 text-sm text-slate-400">
-              Plan, track and collaborate on your team's work.
-            </p>
-          </div>
-
-          <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row lg:w-auto">
-            <div className="relative w-full min-w-0 sm:w-72">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
-                <Icon name="search" />
-              </span>
-
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search tickets..."
-                className="h-11 w-full rounded-xl border border-[#263650] bg-[#101a2d] pl-10 pr-4 text-sm outline-none placeholder:text-slate-500 focus:border-blue-500"
-              />
-            </div>
-
-            <button
-              onClick={() => setShowCreate(true)}
-              className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-lg shadow-blue-950/30 hover:bg-blue-500 sm:w-auto"
-            >
-              <Icon name="plus" />
-              New ticket
-            </button>
-          </div>
-        </header>
-
-        {/* Notification */}
-        {notice && (
-          <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-[#34445f] bg-[#101a2d] px-4 py-3 text-sm text-slate-300">
-            <span>{notice}</span>
-
-            <button
-              onClick={() => setNotice("")}
-              className="shrink-0 text-slate-500 hover:text-white"
-              aria-label="Dismiss message"
-            >
-              <Icon name="close" size={15} />
-            </button>
-          </div>
-        )}
-
-        {/* Dynamic Summary Cards */}
-        <section
-          className={`mb-6 grid grid-cols-2 gap-2.5 sm:gap-3 ${activeTab === "Stories & Tasks"
-            ? "xl:grid-cols-3"
-            : "xl:grid-cols-4"
-            }`}
-        >
-          {(activeTab === "Stories & Tasks"
-            ? [
-              {
-                label: "Stories",
-                value: workItemCounts.stories,
-                note: "Total stories",
-                icon: "book-open",
-                tone: "text-purple-300 bg-purple-500/10",
-              },
-              {
-                label: "Tasks",
-                value: workItemCounts.tasks,
-                note: "Total tasks",
-                icon: "board",
-                tone: "text-amber-300 bg-amber-500/10",
-              },
-              {
-                label: "Employees",
-                value: workItemCounts.employees,
-                note: "Team members",
-                icon: "users",
-                tone: "text-emerald-300 bg-emerald-500/10",
-              },
-            ]
-            : [
-              {
-                label: "Total tickets",
-                value: totalTicketsCount,
-                note: "Across all projects",
-                icon: "table",
-                tone: "text-blue-300 bg-blue-500/10",
-              },
-              {
-                label: "New / Active",
-                value: newActiveTickets,
-                note: "New & active tickets",
-                icon: "board",
-                tone: "text-blue-300 bg-blue-500/10",
-              },
-              {
-                label: "In Progress",
-                value: inProgressTickets,
-                note: "Being worked on",
-                icon: "calendar",
-                tone: "text-amber-300 bg-amber-500/10",
-              },
-              {
-                label: "Resolved / Done",
-                value: resolvedTickets,
-                note: closedTickets ? `${closedTickets} closed` : "Completed tickets",
-                icon: "table",
-                tone: "text-emerald-300 bg-emerald-500/10",
-              },
-            ]
-          ).map((stat) => (
-            <div
-              key={stat.label}
-              className="min-w-0 rounded-2xl border border-[#263650] bg-[#101a2d] p-3.5 sm:p-5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs text-slate-400 sm:text-sm">
-                  {stat.label}
-                </span>
-
-                <span
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${stat.tone}`}
-                >
-                  <Icon name={stat.icon} size={18} />
-                </span>
-              </div>
-
-              <div className="mt-2.5 flex items-end justify-between gap-2 sm:mt-3">
-                <span className="text-2xl font-bold text-white sm:text-3xl">
-                  {stat.value}
-                </span>
-
-                <span className="truncate text-right text-[11px] text-slate-500 sm:text-xs">
-                  {stat.note}
-                </span>
-              </div>
-            </div>
-          ))}
-        </section>
-
-
-        {/* <nav className="mb-5 flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-[#263650] bg-[#101a2d] p-1.5 sm:w-fit">
-          {["Tickets", "Stories & Tasks", "Ticket Activity"].map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`shrink-0 rounded-lg px-3 py-2.5 text-xs font-semibold transition sm:px-4 sm:text-sm ${activeTab === tab
-                  ? "bg-blue-600 text-white shadow"
-                  : "text-slate-400 hover:bg-white/5 hover:text-white"
-                }`}
-            >
-              {tab}
-            </button>
-          ))}
-        </nav> */}
-
-
-        {/* Combined Navigation + Filters */}
-        <section className="mb-5 flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#263650] bg-[#101a2d] p-2 sm:flex-row sm:items-center">
-
-          {/* Tabs on the left */}
-          <nav className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto">
-            {[
-              "Table",
-              "Board",
-              "Stories & Tasks",
-              "Ticket Activity",
-            ].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => {
-                  if (tab === "Table" || tab === "Board") {
-                    setActiveTab("Tickets");
-                    setView(tab);
-                  } else {
-                    setActiveTab(tab);
-                  }
-                }}
-                className={`shrink-0 rounded-lg px-3 py-2.5 text-xs font-semibold transition sm:px-4 sm:text-sm ${(activeTab === "Tickets" && view === tab) ||
-                  activeTab === tab
-                  ? "bg-blue-600 text-white shadow"
-                  : "text-slate-400 hover:bg-white/5 hover:text-white"
-                  }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </nav>
-
-          {/* Filters on the right */}
-          {activeTab === "Tickets" && (
-            <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
-              <select
-                value={project}
-                onChange={(event) => setProject(event.target.value)}
-                className={`${inputClass} min-w-0 sm:!w-[160px]`}
-              >
-                {projects.map((item) => (
-                  <option key={item}>{item}</option>
-                ))}
-              </select>
-
-              <select
-                value={priority}
-                onChange={(event) => setPriority(event.target.value)}
-                className={`${inputClass} min-w-0 sm:!w-[145px]`}
-              >
-                <option>All Priorities</option>
-                <option>Critical</option>
-                <option>High</option>
-                <option>Medium</option>
-                <option>Low</option>
-              </select>
-
-              <button
-                onClick={() => {
-                  setProject("All Projects");
-                  setPriority("All Priorities");
-                  setSearch("");
-                }}
-                className="col-span-2 h-11 shrink-0 rounded-lg border border-[#263650] px-3 text-xs text-slate-400 hover:bg-white/5 hover:text-white sm:col-span-1 sm:w-auto"
-              >
-                Reset
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Stories & Tasks - unchanged */}
-        {activeTab === "Stories & Tasks" && (
-          <WorkItems
-            onCountsChange={setWorkItemCounts}
-            onWorkItemsChanged={() => loadTickets({ force: true, silent: true })}
-          />
-        )}
-
-        {/* Ticket Activity */}
-        {activeTab === "Ticket Activity" && (
-          <TicketActivity tickets={visible} />
-        )}
-
-        {/* Tickets - Table and Board */}
-        {activeTab === "Tickets" && (
-          <div className="min-w-0 space-y-5">
-
-            {/* Ticket Filters */}
-            {/* <section className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-[#263650] bg-[#101a2d] p-3 sm:p-4 lg:flex-row lg:items-center">
-              <div className="inline-flex w-fit shrink-0 rounded-xl border border-[#263650] bg-[#0b1425] p-1">
-                {["Table", "Board"].map((item) => (
-                  <button
-                    key={item}
-                    onClick={() => setView(item)}
-                    className={`rounded-lg px-4 py-2 text-sm font-semibold ${view === item
-                      ? "bg-blue-600 text-white shadow"
-                      : "text-slate-400 hover:text-white"
-                      }`}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:w-auto lg:flex-wrap lg:justify-end">
-                <select
-                  value={project}
-                  onChange={(event) => setProject(event.target.value)}
-                  className={`${inputClass} min-w-0 sm:col-span-1 sm:!w-full lg:!w-[180px]`}
-                >
-                  {projects.map((item) => (
-                    <option key={item}>{item}</option>
-                  ))}
-                </select>
-
-                <select
-                  value={priority}
-                  onChange={(event) => setPriority(event.target.value)}
-                  className={`${inputClass} min-w-0 sm:col-span-1 sm:!w-full lg:!w-[160px]`}
-                >
-                  <option>All Priorities</option>
-                  <option>Critical</option>
-                  <option>High</option>
-                  <option>Medium</option>
-                  <option>Low</option>
-                </select>
-
-                <button
-                  onClick={() => {
-                    setProject("All Projects");
-                    setPriority("All Priorities");
-                    setSearch("");
-                  }}
-                  className="h-11 w-full rounded-lg border border-[#263650] px-3 text-xs text-slate-400 hover:bg-white/5 hover:text-white sm:col-span-2 lg:w-auto"
-                >
-                  Reset filters
-                </button>
-              </div>
-            </section> */}
-
-            {/* Loading */}
-            {loading ? (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {statusOptions.map((column) => (
-                  <div
-                    key={column}
-                    className="min-h-[300px] animate-pulse rounded-2xl border border-[#263650] bg-[#0d1729] p-4"
-                  >
-                    <div className="mb-5 h-4 w-28 rounded bg-slate-700/50" />
-                    <div className="h-28 rounded-xl bg-slate-700/30" />
-                    <div className="mt-3 h-28 rounded-xl bg-slate-700/30" />
-                  </div>
-                ))}
-              </div>
-            ) : error ? (
-              <div className="rounded-2xl border border-rose-500/20 bg-[#101a2d] p-6 text-center sm:p-8">
-                <p className="text-sm text-rose-300">{error}</p>
-
-                <button
-                  onClick={() => loadTickets({ force: true })}
-                  className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : view === "Board" ? (
-
-              /* Kanban Board */
-              <div
-                className={`grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 ${boardColumns.length >= 5
-                  ? "xl:grid-cols-5"
-                  : boardColumns.length === 4
-                    ? "xl:grid-cols-4"
-                    : "xl:grid-cols-3"
-                  }`}
-              >
-                {boardColumns.map((col) => {
-                  const status = col.label;
-                  const column = roots.filter(
-                    (ticket) =>
-                      normalizeStatusKey(ticket.status) ===
-                      normalizeStatusKey(status)
-                  );
-
-                  return (
-                    <section
-                      key={status}
-                      onDragEnter={(event) => {
-                        event.preventDefault();
-                        setDragOver(status);
-                      }}
-                      onDragOver={(event) => {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = "move";
-                        if (dragOver !== status) setDragOver(status);
-                      }}
-                      onDragLeave={(event) => {
-                        if (!event.currentTarget.contains(event.relatedTarget)) {
-                          setDragOver("");
-                        }
-                      }}
-                      onDrop={(event) => handleDrop(event, status)}
-                      className={`min-h-[300px] min-w-0 rounded-2xl border bg-[#0d1729] p-3 transition sm:min-h-[420px] sm:p-4 ${dragOver === status
-                        ? "border-blue-400 bg-blue-500/[0.06] ring-1 ring-blue-400/40"
-                        : "border-[#263650]"
-                        }`}
-                    >
-                      <div className="mb-4 flex items-center justify-between">
-                        <div className="flex items-center gap-2.5">
-                          <span
-                            className={`h-2.5 w-2.5 rounded-full ${col.dot}`}
-                          />
-
-                          <h2 className="text-sm font-bold text-white">
-                            {status}
-                          </h2>
-
-                          <span className="rounded-md bg-[#1a2941] px-2 py-0.5 text-[11px] text-slate-400">
-                            {column.length}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="space-y-3">
-                        {column.map((ticket) => {
-                          const children = getChildTickets(ticket.id);
-
-                          return (
-                            <TicketCard
-                              key={ticket.id}
-                              ticket={ticket}
-                              children={children}
-                              isDragging={String(draggedId) === String(ticket.id)}
-                              onOpen={setSelectedTicket}
-                              onDragStart={(event, id) => {
-                                event.dataTransfer.setData(
-                                  "text/plain",
-                                  String(id)
-                                );
-
-                                event.dataTransfer.effectAllowed = "move";
-                                setDraggedId(id);
-                              }}
-                              onDragEnd={() => {
-                                setDraggedId(null);
-                                setDragOver("");
-                              }}
-                            />
-                          );
-                        })}
-
-                        {!column.length && (
-                          <div className="rounded-xl border border-dashed border-[#34445f] px-4 py-10 text-center text-xs text-slate-600">
-                            No tickets in this column.
-                          </div>
-                        )}
-
-                        <button
-                          onClick={() => {
-                            setNewStatus(status);
-                            setShowCreate(true);
-                          }}
-                          className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#34445f] py-3 text-xs font-semibold text-slate-500 hover:border-blue-500/50 hover:text-blue-300"
-                        >
-                          <Icon name="plus" size={15} />
-                          Add ticket
-                        </button>
-                      </div>
-                    </section>
-                  );
-                })}
-              </div>
-            ) : (
-
-              /* Ticket Table - Parent / Child Hierarchy */
-              <section className="min-w-0 overflow-hidden rounded-2xl border border-[#263650] bg-[#101a2d]">
-                <div className="border-b border-[#263650] px-4 py-4 sm:px-5">
-                  <h2 className="text-sm font-bold text-white">
-                    All tickets
-                  </h2>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    Expand a Story to view its child Tasks. Select a row to view details.
-                  </p>
-                </div>
-
-                {/* Mobile Ticket Cards */}
-                <div className="divide-y divide-[#263650] md:hidden">
-                  {roots.length === 0 ? (
-                    <div className="px-4 py-12 text-center text-sm text-slate-500">
-                      No tickets found.
-                    </div>
-                  ) : (
-                    roots.map((ticket) => {
-                      const children = getChildTickets(ticket.id);
-                      const isExpanded = !!expandedStories[ticket.id];
-
-                      return (
-                        <div key={ticket.id} className="p-4">
-                          <div
-                            onClick={() => setSelectedTicket(ticket)}
-                            className="cursor-pointer space-y-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-2">
-                                {children.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      toggleStory(ticket.id);
-                                    }}
-                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#34445f] bg-[#17243a] text-slate-300 transition hover:border-blue-500 hover:text-blue-300"
-                                    aria-label={
-                                      isExpanded
-                                        ? "Collapse child tasks"
-                                        : "Expand child tasks"
-                                    }
-                                  >
-                                    <span className="text-base leading-none">
-                                      {isExpanded ? "⌄" : "›"}
-                                    </span>
-                                  </button>
-                                )}
-                                <TypeBadge type={ticket.ticketType} />
-                              </div>
-
-                              <Badge status={ticket.status} />
-                            </div>
-
-                            <p className="break-all text-[10px] text-slate-500">
-                              {ticket.id}
-                            </p>
-
-                            <h3 className="break-words text-sm font-semibold text-slate-100">
-                              {ticket.title}
-                            </h3>
-
-                            {ticket.ticketType === "STORY" &&
-                              children.length > 0 && (
-                                <p className="text-[11px] text-blue-300">
-                                  {children.length} child{" "}
-                                  {children.length === 1 ? "task" : "tasks"}
-                                </p>
-                              )}
-
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                              <span className="rounded-md border border-[#2a3b57] bg-[#0c1628] px-2 py-0.5 text-[11px] text-slate-400">
-                                {ticket.project}
-                              </span>
-                              <Priority value={ticket.priority} />
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 border-t border-[#263650]/70 pt-2.5 text-xs text-slate-400">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <Avatar name={ticket.assignee} />
-                                <span className="truncate">{ticket.assignee}</span>
-                              </div>
-                              <span className="shrink-0 text-[11px] text-slate-500">
-                                Due: {ticket.due}
-                              </span>
-                            </div>
-                          </div>
-
-                          {isExpanded && children.length > 0 && (
-                            <div className="mt-3 space-y-2 border-l-2 border-blue-500/40 pl-3">
-                              {children.map((child) => (
-                                <div
-                                  key={child.id}
-                                  onClick={() => setSelectedTicket(child)}
-                                  className="cursor-pointer rounded-xl border border-[#263650] bg-[#0c1628] p-3"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <TypeBadge type={child.ticketType} />
-                                    <Badge status={child.status} />
-                                  </div>
-                                  <p className="mt-1.5 break-all text-[10px] text-slate-500">
-                                    {child.id}
-                                  </p>
-                                  <p className="mt-1 break-words text-xs font-medium text-slate-200">
-                                    {child.title}
-                                  </p>
-                                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                                    <span>{child.assignee}</span>
-                                    <Priority value={child.priority} />
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* Desktop Table */}
-                <div className="hidden w-full overflow-x-auto md:block">
-                  <table className="w-full min-w-[860px] text-left text-sm">
-                    <thead className="bg-[#0c1526] text-xs text-slate-500">
-                      <tr>
-                        {[
-                          "Ticket",
-                          "Type",
-                          "Project",
-                          "Status",
-                          "Priority",
-                          "Assignee",
-                          "Due date",
-                        ].map((heading) => (
-                          <th
-                            key={heading}
-                            className="px-5 py-4 font-medium"
-                          >
-                            {heading}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-
-                    <tbody className="divide-y divide-[#263650]">
-                      {roots.map((ticket) => {
-                        const children = getChildTickets(ticket.id);
-                        const isExpanded = !!expandedStories[ticket.id];
-
-                        return (
-                          <React.Fragment key={ticket.id}>
-                            {/* Parent Story or standalone ticket */}
-                            <tr
-                              onClick={() => setSelectedTicket(ticket)}
-                              className="cursor-pointer transition hover:bg-white/[0.04]"
-                            >
-                              <td className="px-5 py-4">
-                                <div className="flex items-center gap-3">
-                                  {children.length > 0 ? (
-                                    <button
-                                      type="button"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        toggleStory(ticket.id);
-                                      }}
-                                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#34445f] bg-[#17243a] text-slate-300 transition hover:border-blue-500 hover:text-blue-300"
-                                      aria-label={
-                                        isExpanded
-                                          ? "Collapse child tasks"
-                                          : "Expand child tasks"
-                                      }
-                                    >
-                                      <span className="text-lg leading-none">
-                                        {isExpanded ? "⌄" : "›"}
-                                      </span>
-                                    </button>
-                                  ) : (
-                                    <span className="w-7 shrink-0" />
-                                  )}
-
-                                  <div className="min-w-0">
-                                    <p className="text-[10px] text-slate-500">
-                                      {ticket.id}
-                                    </p>
-
-                                    <p className="mt-1 font-semibold text-slate-100">
-                                      {ticket.title}
-                                    </p>
-
-                                    {ticket.ticketType === "STORY" &&
-                                      children.length > 0 && (
-                                        <p className="mt-1 text-[11px] text-blue-300">
-                                          {children.length} child{" "}
-                                          {children.length === 1
-                                            ? "task"
-                                            : "tasks"}
-                                        </p>
-                                      )}
-                                  </div>
-                                </div>
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <TypeBadge type={ticket.ticketType} />
-                              </td>
-
-                              <td className="px-5 py-4 text-slate-400">
-                                {ticket.project}
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <Badge status={ticket.status} />
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <Priority value={ticket.priority} />
-                              </td>
-
-                              <td className="px-5 py-4 text-slate-300">
-                                {ticket.assignee}
-                              </td>
-
-                              <td className="px-5 py-4 text-slate-400">
-                                {ticket.due}
-                              </td>
-                            </tr>
-
-                            {/* Nested child Tasks */}
-                            {isExpanded &&
-                              children.map((child, index) => (
-                                <tr
-                                  key={child.id}
-                                  onClick={() => setSelectedTicket(child)}
-                                  className="cursor-pointer bg-[#0c1628]/80 transition hover:bg-blue-500/[0.06]"
-                                >
-                                  <td className="px-5 py-3">
-                                    <div className="flex items-center gap-3 pl-10">
-                                      <span className="text-lg text-blue-400">
-                                        {index === children.length - 1
-                                          ? "└"
-                                          : "├"}
-                                      </span>
-
-                                      <div className="min-w-0">
-                                        <p className="text-[10px] text-slate-500">
-                                          {child.id}
-                                        </p>
-
-                                        <p className="mt-1 text-sm font-medium text-slate-300">
-                                          {child.title}
-                                        </p>
-                                      </div>
-                                    </div>
-                                  </td>
-
-                                  <td className="px-5 py-3">
-                                    <TypeBadge type={child.ticketType} />
-                                  </td>
-
-                                  <td className="px-5 py-3 text-slate-500">
-                                    {child.project}
-                                  </td>
-
-                                  <td className="px-5 py-3">
-                                    <Badge status={child.status} />
-                                  </td>
-
-                                  <td className="px-5 py-3">
-                                    <Priority value={child.priority} />
-                                  </td>
-
-                                  <td className="px-5 py-3 text-slate-400">
-                                    {child.assignee}
-                                  </td>
-
-                                  <td className="px-5 py-3 text-slate-500">
-                                    {child.due}
-                                  </td>
-                                </tr>
-                              ))}
-                          </React.Fragment>
-                        );
-                      })}
-
-                      {!roots.length && (
-                        <tr>
-                          <td
-                            colSpan="7"
-                            className="px-5 py-12 text-center text-sm text-slate-500"
-                          >
-                            No tickets found.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Ticket Details */}
-      {selectedTicket && (
-        <TicketDetails
-          key={selectedTicket.id}
-          ticket={selectedTicket}
-          statuses={statusOptions}
-          children={
-            selectedTicket.ticketType === "STORY"
-              ? getChildTickets(selectedTicket.id)
-              : []
-          }
-          onClose={() => setSelectedTicket(null)}
-          onStatusChange={changeStatus}
-          onDelete={setDeleteTarget}
-          onCommentsLoaded={handleCommentsLoaded}
-        />
-      )}
-
-      {/* Create Ticket Modal */}
-      {showCreate && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm sm:p-4"
-          onClick={() => !saving && setShowCreate(false)}
-        >
-          <form
-            onSubmit={handleCreateTicket}
-            onClick={(event) => event.stopPropagation()}
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#2a3b57] bg-[#0e192c] p-4 shadow-2xl sm:max-h-none sm:overflow-visible sm:p-6"
-          >
-            <div className="mb-5 flex items-start justify-between">
-              <div>
-                <h2 className="text-xl font-bold text-white">
-                  Create ticket
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Add a new ticket to your project.
+    
+  <div className="relative isolate w-full min-w-0 text-[#f3f5fb]">
+    <div className="pointer-events-none fixed inset-0 z-0 bg-[#080d18]" />
+
+    {/* <main className="relative z-10 w-full min-w-0 px-2 pt-3 pb-6 sm:px-3 sm:pt-4 sm:pb-8 lg:px-4 lg:pt-4 lg:pb-10"> */}
+    <main className="relative z-10 m-0 w-full min-w-0 p-0">
+
+        {/* CORRECT LOADING CONDITION */}
+        {loading ? (
+          <TicketsPageSkeleton />
+        ) : (
+          <>
+            {/* HEADER */}
+            <div className="mb-7 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h1 className="text-3xl font-bold tracking-tight text-white sm:text-3xl">
+                  Tickets
+                </h1>
+
+                <p className="mt-1.5 text-sm text-slate-400 sm:text-base">
+                  {tickets.length} tickets across {projects.length} projects
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={() => setShowCreate(false)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
+                onClick={openCreateModal}
+                className="w-full rounded-xl bg-blue-600 px-6 py-4 text-base font-semibold text-white shadow-lg shadow-blue-950/30 transition hover:bg-blue-500 sm:w-auto"
               >
-                <Icon name="close" />
+                + New ticket
               </button>
             </div>
 
-            <label className="mb-2 block text-xs font-semibold text-slate-400">
-              Ticket title *
-            </label>
-
-            <input
-              autoFocus
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder="Enter ticket title"
-              className="mb-4 h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-white outline-none focus:border-blue-500"
-              required
-            />
-
-            <label className="mb-2 block text-xs font-semibold text-slate-400">
-              Description
-            </label>
-
-            <textarea
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              rows={2}
-              placeholder="Describe the ticket..."
-              className="mb-4 w-full resize-none rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
-            />
-
-            <label className="mb-2 block text-xs font-semibold text-slate-400">
-              Project
-            </label>
-
-            {backendProjects.length > 0 ? (
-              <select
-                value={newProject}
-                onChange={(event) => setNewProject(event.target.value)}
-                className={`mb-4 ${inputClass}`}
+            {/* NOTIFICATIONS */}
+            {pageError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-rose-800 bg-rose-950/40 px-4 py-3 text-sm text-rose-300"
               >
-                <option value="">Select project</option>
-                {backendProjects.map((p) => {
-                  const id = p.project_id ?? p.id;
-                  const label = p.project_name ?? p.name;
-                  return (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  );
-                })}
-              </select>
-            ) : (
-              <input
-                value={newProject}
-                onChange={(event) => setNewProject(event.target.value)}
-                placeholder="Enter project name"
-                className="mb-4 h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-white outline-none focus:border-blue-500"
-              />
+                {pageError}
+              </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-2 block text-xs font-semibold text-slate-400">
-                  Status
-                </label>
+            {successMessage && (
+              <div
+                role="status"
+                className="mb-4 rounded-xl border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300"
+              >
+                {successMessage}
+              </div>
+            )}
 
-                <select
-                  value={newStatus}
-                  onChange={(event) => setNewStatus(event.target.value)}
-                  className={inputClass}
+            {/* CUSTOM DELETE CONFIRMATION MODAL */}
+            {ticketToDelete && (
+              <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 px-4 py-6 backdrop-blur-[2px]">
+                <div
+                  role="alertdialog"
+                  aria-modal="true"
+                  aria-labelledby="delete-modal-title"
+                  aria-describedby="delete-modal-description"
+                  className="w-full max-w-xl rounded-2xl border border-[#263b60] bg-[#0b1428] p-6 shadow-2xl sm:p-7"
                 >
-                  {statusOptions.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ))}
-                </select>
+                  {/* MODAL HEADER */}
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h2
+                        id="delete-modal-title"
+                        className="text-xl font-semibold tracking-tight text-white"
+                      >
+                        Delete ticket?
+                      </h2>
+                      <p className="mt-1.5 text-sm text-slate-400">
+                        This can't be undone.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={deletingId !== null}
+                      onClick={() => {
+                        setTicketToDelete(null);
+                        setPageError("");
+                      }}
+                      aria-label="Close delete confirmation"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#263b60] text-slate-400 transition hover:bg-[#17233b] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  {/* MODAL MESSAGE */}
+                  <p
+                    id="delete-modal-description"
+                    className="mt-6 text-base leading-6 text-slate-300"
+                  >
+                    <span className="font-semibold text-white">
+                      {ticketToDelete.title || "Untitled ticket"}
+                    </span>{" "}
+                    will be permanently removed for everyone in your organization.
+                  </p>
+
+                  {pageError && (
+                    <p role="alert" className="mt-3 text-sm text-rose-400">
+                      {pageError}
+                    </p>
+                  )}
+
+                  {/* MODAL ACTIONS */}
+                  <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      disabled={deletingId !== null}
+                      onClick={() => {
+                        setTicketToDelete(null);
+                        setPageError("");
+                      }}
+                      className="rounded-xl border border-[#344766] px-6 py-3 text-sm font-semibold text-slate-300 transition hover:bg-[#17233b] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={deletingId !== null}
+                      onClick={handleDeleteTicket}
+                      className="rounded-xl bg-[#f00046] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#d90040] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {deletingId !== null ? "Deleting..." : "Delete ticket"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STATUS TABS */}
+            {/* <div className="mb-7 flex min-w-0 gap-3 overflow-x-auto pb-1 sm:mb-8">
+              {tabs.map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusTab(tab)}
+                  aria-pressed={statusTab === tab}
+                  className={`shrink-0 rounded-xl border px-5 py-3 text-sm font-semibold transition sm:px-6 sm:py-3.5 sm:text-base ${
+                    statusTab === tab
+                      ? "border-blue-600 bg-blue-600/15 text-blue-400"
+                      : "border-[#202b43] bg-[#111a2d] text-slate-400 hover:bg-[#17233b] hover:text-slate-200"
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div> */}
+
+{/* STATUS TABS - MATCH PROJECTS PAGE UI */}
+<div className="mb-6 flex min-w-0 flex-wrap items-center gap-2">
+  {tabs.map((tab) => {
+    const active = statusTab === tab;
+
+    const dotColor = {
+      All: "bg-blue-400",
+      Open: "bg-blue-400",
+      "In Progress": "bg-amber-400",
+      Resolved: "bg-emerald-400",
+      Closed: "bg-slate-400",
+    };
+
+    const activeStyle = {
+      All: "border-blue-500 bg-blue-500/15 text-blue-300",
+      Open: "border-blue-500 bg-blue-500/15 text-blue-300",
+      "In Progress": "border-amber-500 bg-amber-500/15 text-amber-300",
+      Resolved: "border-emerald-500 bg-emerald-500/15 text-emerald-300",
+      Closed: "border-slate-500 bg-slate-500/15 text-slate-300",
+    };
+
+    return (
+      <button
+        key={tab}
+        type="button"
+        role="tab"
+        aria-selected={active}
+        onClick={() => setStatusTab(tab)}
+        className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${
+          active
+            ? activeStyle[tab]
+            : "border-[#243049] bg-[#0f1729] text-slate-300 hover:bg-[#16213a]"
+        }`}
+      >
+        <span
+          className={`h-2 w-2 rounded-full ${dotColor[tab]}`}
+        />
+        {tab}
+      </button>
+    );
+  })}
+</div>
+
+
+            {/* FILTERS */}
+            <div className="mb-5 grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-3">
+              <select
+                value={projectFilter}
+                onChange={(event) => setProjectFilter(event.target.value)}
+                className={inputClass}
+                aria-label="Filter by project"
+              >
+                <option value="">All projects</option>
+                {projects.map((project) => (
+                  <option key={project.project_id} value={project.project_id}>
+                    {project.name || project.project_name || "Unnamed project"}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                className={inputClass}
+                aria-label="Filter by status"
+              >
+                <option value="">All statuses</option>
+                {statuses.map((status) => (
+                  <option key={status.status_id} value={status.status_id}>
+                    {status.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={priorityFilter}
+                onChange={(event) => setPriorityFilter(event.target.value)}
+                className={inputClass}
+                aria-label="Filter by priority"
+              >
+                <option value="">All priorities</option>
+                {priorities.map((priority) => (
+                  <option key={priority.priority_id} value={priority.priority_id}>
+                    {priority.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* SEARCH */}
+            <div className="mb-7 sm:mb-8">
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search tickets, descriptions, projects, members..."
+                className={inputClass}
+                aria-label="Search tickets"
+              />
+            </div>
+
+            {/* TICKET TABLE CARD */}
+            <section className="overflow-hidden rounded-2xl border border-[#26344e] bg-[#111a2d] shadow-xl shadow-black/10">
+              <div className="flex items-center justify-between gap-3 border-b border-[#26344e] px-5 py-5 sm:px-6 sm:py-6">
+                <div>
+                  <h2 className="text-lg font-bold text-white sm:text-xl">
+                    All tickets
+                  </h2>
+                  <p className="mt-1.5 text-sm text-slate-500">
+                    Manage and track your organization's tickets.
+                  </p>
+                </div>
+
+                <span className="shrink-0 rounded-xl border border-[#26344e] bg-[#0d172a] px-4 py-3 text-sm text-slate-400">
+                  {filteredTickets.length} displayed
+                </span>
               </div>
 
-              <div>
-                <label className="mb-2 block text-xs font-semibold text-slate-400">
-                  Priority
-                </label>
+              {filteredTickets.length === 0 ? (
+                <div className="p-12 text-center">
+                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#26344e] bg-[#0d172a] text-2xl text-slate-500">
+                    <ActionIcon type="view" size={24} />
+                  </div>
 
-                <select
-                  value={newPriority}
-                  onChange={(event) => setNewPriority(event.target.value)}
-                  className={inputClass}
+                  <h3 className="text-base font-semibold text-white">
+                    {tickets.length === 0
+                      ? "No tickets found"
+                      : "No matching tickets"}
+                  </h3>
+
+                  <p className="mt-2 text-sm text-slate-500">
+                    {tickets.length === 0
+                      ? "Create your first ticket to get started."
+                      : "Try changing your search or filters."}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* MOBILE CARDS */}
+                  <div className="grid gap-3 p-4 md:hidden">
+                    {filteredTickets.map((ticket) => {
+                      const ticketId = getTicketId(ticket);
+
+                      return (
+                        <article
+                          key={ticketId}
+                          className="rounded-xl border border-[#26344e] bg-[#0d172a] p-4 transition hover:border-[#3b5278] sm:p-5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="mb-1.5 text-xs text-slate-500">
+                                {getTicketNumber(ticket)}
+                              </p>
+
+                              <h3 className="break-words text-base font-semibold text-white">
+                                {ticket.title || "Untitled ticket"}
+                              </h3>
+
+                              <p className="mt-1 text-sm text-slate-500">
+                                {getProjectName(ticket)}
+                              </p>
+                            </div>
+
+                            <StatusBadge status={getStatusName(ticket)} />
+                          </div>
+
+                          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#26344e] pt-4">
+                            <div>
+                              <p className="mb-1.5 text-xs text-slate-500">
+                                Priority
+                              </p>
+                              <PriorityBadge priority={getPriorityName(ticket)} />
+                            </div>
+
+                            <div>
+                              <p className="mb-1.5 text-xs text-slate-500">
+                                Assignee
+                              </p>
+                              <p className="break-words text-sm text-slate-300">
+                                {getEmployeeName(ticket.assigned_to)}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="mb-1.5 text-xs text-slate-500">
+                                Due date
+                              </p>
+                              <p className="text-sm text-slate-300">
+                                {formatDate(ticket.due_date)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex justify-end gap-2 border-t border-[#26344e] pt-4">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTicket(ticket)}
+                              title="View ticket"
+                              aria-label="View ticket"
+                              className={actionButtonClass}
+                            >
+                              <ActionIcon type="view" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(ticket)}
+                              title="Edit ticket"
+                              aria-label="Edit ticket"
+                              className={actionButtonClass}
+                            >
+                              <ActionIcon type="edit" />
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={deletingId === ticketId}
+                              onClick={() => openDeleteModal(ticket)}
+                              title="Delete ticket"
+                              aria-label="Delete ticket"
+                              className={deleteButtonClass}
+                            >
+                              {deletingId === ticketId ? "…" : <ActionIcon type="delete" />}
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+
+                  {/* DESKTOP TABLE */}
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
+                      <thead className="border-b border-[#26344e] bg-[#0e192d] text-sm text-slate-400">
+                        <tr>
+                          <th className="px-6 py-5 font-medium">Ticket ID</th>
+                          <th className="px-6 py-5 font-medium">Ticket</th>
+                          <th className="px-6 py-5 font-medium">Project</th>
+                          <th className="px-6 py-5 font-medium">Status</th>
+                          <th className="px-6 py-5 font-medium">Priority</th>
+                          <th className="px-6 py-5 font-medium">Assignee</th>
+                          <th className="px-6 py-5 font-medium">Due date</th>
+                          <th className="px-6 py-5 text-center font-medium">Actions</th>
+                        </tr>
+                      </thead>
+
+                      <tbody className="divide-y divide-[#26344e]">
+                        {filteredTickets.map((ticket) => {
+                          const ticketId = getTicketId(ticket);
+
+                          return (
+                            <tr
+                              key={ticketId}
+                              className="transition hover:bg-[#17233b]/80"
+                            >
+                              <td className="whitespace-nowrap px-6 py-5 text-xs text-slate-500">
+                                {getTicketNumber(ticket)}
+                              </td>
+
+                              <td className="max-w-[280px] px-6 py-5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedTicket(ticket)}
+                                  className="block max-w-full text-left"
+                                >
+                                  <span className="block break-words font-semibold text-slate-200 hover:text-blue-300">
+                                    {ticket.title || "Untitled ticket"}
+                                  </span>
+                                  <span className="mt-1.5 block text-xs text-slate-500">
+                                    {ticket.description || "No description"}
+                                  </span>
+                                </button>
+                              </td>
+
+                              <td className="px-6 py-5 text-sm text-slate-300">
+                                {getProjectName(ticket)}
+                              </td>
+
+                              <td className="px-6 py-5">
+                                <StatusBadge status={getStatusName(ticket)} />
+                              </td>
+
+                              <td className="px-6 py-5">
+                                <PriorityBadge priority={getPriorityName(ticket)} />
+                              </td>
+
+                              <td className="whitespace-nowrap px-6 py-5 text-sm text-slate-300">
+                                {getEmployeeName(ticket.assigned_to)}
+                              </td>
+
+                              <td className="whitespace-nowrap px-6 py-5 text-sm text-slate-400">
+                                {formatDate(ticket.due_date)}
+                              </td>
+
+                              <td className="px-6 py-5">
+                                <div className="flex items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedTicket(ticket)}
+                                    title="View ticket"
+                                    aria-label="View ticket"
+                                    className={actionButtonClass}
+                                  >
+                                    <ActionIcon type="view" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(ticket)}
+                                    title="Edit ticket"
+                                    aria-label="Edit ticket"
+                                    className={actionButtonClass}
+                                  >
+                                    <ActionIcon type="edit" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === ticketId}
+                                    onClick={() => openDeleteModal(ticket)}
+                                    title="Delete ticket"
+                                    aria-label="Delete ticket"
+                                    className={deleteButtonClass}
+                                  >
+                                    {deletingId === ticketId
+                                      ? "…"
+                                      : <ActionIcon type="delete" />}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* TICKET DETAILS MODAL */}
+            {selectedTicket && (
+              <div
+                className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/70 p-0 sm:items-center sm:p-4"
+                onClick={() => setSelectedTicket(null)}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  onClick={(event) => event.stopPropagation()}
+                  className="my-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-[#26344e] bg-[#0d1629] p-5 shadow-2xl sm:rounded-2xl sm:p-7"
                 >
-                  {priorityOptions.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                  <div className="mb-6 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-blue-400">
+                        Ticket details
+                      </p>
+                      <h2 className="mt-2 break-words text-xl font-bold text-white">
+                        {selectedTicket.title || "Untitled ticket"}
+                      </h2>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {getTicketNumber(selectedTicket)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTicket(null)}
+                      aria-label="Close details"
+                      className="rounded-lg border border-[#26344e] px-3 py-1 text-xl text-slate-400 hover:bg-slate-800"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div className="mb-6 rounded-xl border border-[#26344e] bg-[#111a2d] p-4">
+                    <p className="mb-2 text-xs font-semibold text-slate-400">
+                      Description
+                    </p>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+                      {selectedTicket.description || "No description provided."}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    <div>
+                      <p className="mb-1 text-xs text-slate-500">Organization</p>
+                      <p className="break-words text-sm text-slate-200">
+                        {getOrganizationName(selectedTicket)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-xs text-slate-500">Project</p>
+                      <p className="text-sm text-slate-200">
+                        {getProjectName(selectedTicket)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-2 text-xs text-slate-500">Status</p>
+                      <StatusBadge status={getStatusName(selectedTicket)} />
+                    </div>
+
+                    <div>
+                      <p className="mb-2 text-xs text-slate-500">Priority</p>
+                      <PriorityBadge priority={getPriorityName(selectedTicket)} />
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-xs text-slate-500">Assigned to</p>
+                      <p className="text-sm text-slate-200">
+                        {getEmployeeName(selectedTicket.assigned_to)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-xs text-slate-500">Created by</p>
+                      <p className="text-sm text-slate-200">
+                        {getEmployeeName(selectedTicket.created_by)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-xs text-slate-500">Due date</p>
+                      <p className="text-sm text-slate-200">
+                        {formatDate(selectedTicket.due_date)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-xs text-slate-500">Created at</p>
+                      <p className="text-sm text-slate-200">
+                        {formatDateTime(selectedTicket.created_at)}
+                      </p>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <p className="mb-1 text-xs text-slate-500">Last updated</p>
+                      <p className="text-sm text-slate-200">
+                        {formatDateTime(selectedTicket.updated_at)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-7 flex flex-col-reverse gap-3 border-t border-[#26344e] pt-5 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTicket(null)}
+                      className="rounded-lg border border-slate-700 px-5 py-3 text-sm font-semibold text-slate-300 hover:bg-slate-800"
+                    >
+                      Close
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(selectedTicket)}
+                      className="rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-500"
+                    >
+                      Edit ticket
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setShowCreate(false)}
-                className="rounded-xl border border-[#34445f] px-5 py-2.5 text-sm font-semibold text-slate-300 hover:bg-white/5"
+            {/* CREATE / EDIT MODAL */}
+            {modalOpen && (
+              <div
+                className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/75 p-0 sm:items-center sm:p-4"
+                onClick={closeModal}
               >
-                Cancel
-              </button>
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  onClick={(event) => event.stopPropagation()}
+                  className="my-auto max-h-[95dvh] w-full max-w-4xl overflow-y-auto rounded-t-2xl border border-[#26344e] bg-[#0c1528] p-5 shadow-2xl sm:rounded-2xl sm:p-7"
+                >
+                  <div className="mb-7 flex items-start justify-between gap-4">
+                    <div>
+                      <h2 className="text-xl font-bold text-white sm:text-2xl">
+                        {editingTicket ? "Edit ticket" : "Create new ticket"}
+                      </h2>
+                      <p className="mt-2 text-sm text-slate-400">
+                        {editingTicket
+                          ? "Update ticket details and assignments."
+                          : "Add ticket details and assign it to a project."}
+                      </p>
+                    </div>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className={buttonClass}
-              >
-                {saving ? "Creating..." : "Create ticket"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                    <button
+                      type="button"
+                      onClick={closeModal}
+                      disabled={submitting}
+                      aria-label="Close modal"
+                      className="rounded-lg border border-[#26344e] px-3 py-1 text-2xl text-slate-400 hover:bg-slate-800"
+                    >
+                      ×
+                    </button>
+                  </div>
 
-      {/* Delete Confirmation */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-3 sm:p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-[#2a3b57] bg-[#0e192c] p-5 shadow-2xl">
-            <h2 className="text-lg font-bold text-white">
-              Delete ticket?
-            </h2>
+                  <form onSubmit={handleSubmit} className="space-y-5">
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                      <div>
+                        <label className={labelClass} htmlFor="ticket-title">
+                          Ticket title *
+                        </label>
+                        <input
+                          id="ticket-title"
+                          name="title"
+                          value={form.title}
+                          onChange={updateField}
+                          placeholder="Enter ticket title"
+                          required
+                          className={inputClass}
+                        />
+                      </div>
 
-            <p className="mt-2 break-words text-sm text-slate-400">
-              Are you sure you want to delete "{deleteTarget.title}"?
-            </p>
+                      <div>
+                        <label className={labelClass} htmlFor="ticket-project">
+                          Project *
+                        </label>
+                        <select
+                          id="ticket-project"
+                          name="project_id"
+                          value={form.project_id}
+                          onChange={updateField}
+                          required
+                          className={inputClass}
+                        >
+                          <option value="">Select project</option>
+                          {projects.map((project) => (
+                            <option
+                              key={project.project_id}
+                              value={project.project_id}
+                            >
+                              {project.name || project.project_name || "Unnamed project"}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
-            <div className="mt-6 flex flex-col-reverse justify-end gap-2 sm:flex-row">
-              <button
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-                className="rounded-xl border border-[#34445f] px-4 py-2 text-sm text-slate-300"
-              >
-                Cancel
-              </button>
+                    <div>
+                      <label className={labelClass} htmlFor="ticket-description">
+                        Description
+                      </label>
+                      <textarea
+                        id="ticket-description"
+                        name="description"
+                        value={form.description}
+                        onChange={updateField}
+                        rows={4}
+                        placeholder="Enter ticket description"
+                        className={`${inputClass} h-auto min-h-28 resize-y`}
+                      />
+                    </div>
 
-              <button
-                onClick={handleDeleteTicket}
-                disabled={deleting}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                {deleting ? "Deleting..." : "Delete"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                      <div>
+                        <label className={labelClass} htmlFor="ticket-status">
+                          Status *
+                        </label>
+                        <select
+                          id="ticket-status"
+                          name="status_id"
+                          value={form.status_id}
+                          onChange={updateField}
+                          required
+                          className={inputClass}
+                        >
+                          <option value="">Select status</option>
+                          {statuses.map((status) => (
+                            <option key={status.status_id} value={status.status_id}>
+                              {status.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className={labelClass} htmlFor="ticket-priority">
+                          Priority *
+                        </label>
+                        <select
+                          id="ticket-priority"
+                          name="priority_id"
+                          value={form.priority_id}
+                          onChange={updateField}
+                          required
+                          className={inputClass}
+                        >
+                          <option value="">Select priority</option>
+                          {priorities.map((priority) => (
+                            <option
+                              key={priority.priority_id}
+                              value={priority.priority_id}
+                            >
+                              {priority.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                      <div>
+                        <label className={labelClass} htmlFor="ticket-assignee">
+                          Assign member
+                        </label>
+                        <select
+                          id="ticket-assignee"
+                          name="assigned_to"
+                          value={form.assigned_to}
+                          onChange={updateField}
+                          className={inputClass}
+                        >
+                          <option value="">Unassigned</option>
+                          {employees.map((employee) => (
+                            <option
+                              key={employee.user_id}
+                              value={employee.user_id}
+                            >
+                              {employee.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className={labelClass} htmlFor="ticket-due-date">
+                          Due date
+                        </label>
+                        <input
+                          id="ticket-due-date"
+                          type="date"
+                          name="due_date"
+                          value={form.due_date}
+                          onChange={updateField}
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col-reverse gap-3 border-t border-[#26344e] pt-6 sm:flex-row sm:justify-end">
+                      <button
+                        type="button"
+                        onClick={closeModal}
+                        disabled={submitting}
+                        className="rounded-lg border border-[#34435f] px-6 py-3 text-sm font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="rounded-lg bg-blue-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
+                      >
+                        {submitting
+                          ? "Saving..."
+                          : editingTicket
+                            ? "Save changes"
+                            : "Create ticket"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
     </div>
   );
 }

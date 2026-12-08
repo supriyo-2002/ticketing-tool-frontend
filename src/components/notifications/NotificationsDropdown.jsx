@@ -32,7 +32,7 @@ export default function NotificationDropdown({
 
   return (
     // <div className="absolute right-0 top-14 z-50 w-[calc(100vw-2rem)] max-w-[400px] overflow-hidden rounded-2xl border border-[#26324b] bg-[#0c1427] shadow-2xl shadow-black/40">
-      <div className="fixed inset-x-3 top-[4.5rem] z-50 w-auto overflow-hidden rounded-2xl border border-[#26324b] bg-[#0c1427] shadow-2xl shadow-black/40 sm:inset-x-auto sm:absolute sm:right-0 sm:top-14 sm:w-[440px] sm:max-w-[calc(100vw-2rem)] md:w-[540px]"
+      <div className="absolute right-0 top-14 z-50 w-[600px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-[#26324b] bg-[#0c1427] shadow-2xl shadow-black/40"
       >
 
       {/* Header */}
@@ -57,7 +57,7 @@ export default function NotificationDropdown({
       </div>
 
       {/* Tabs and actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#26324b] px-4 py-3">
+      <div className="flex items-center justify-between border-b border-[#26324b] px-4 py-3">
         <NotificationsTab
           activeTab={activeTab}
           onChange={setActiveTab}
