@@ -376,7 +376,7 @@ export default function LandingPage() {
             : "bg-transparent"
         }`}
       >
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:h-[72px] sm:px-6">
+        <div className="mx-auto flex h-[72px] max-w-6xl items-center justify-between px-6">
           <a href="#top" aria-label="Relay home">
             <Logo />
           </a>
@@ -555,7 +555,7 @@ export default function LandingPage() {
                   </div>
                 </div>
 
-                <div className="mb-5 grid grid-cols-3 gap-3">
+                <div className="mb-5 grid grid-cols-3 gap-2 sm:gap-3">
                   {[
                     ["Open", "12"],
                     ["In progress", "7"],
@@ -563,10 +563,10 @@ export default function LandingPage() {
                   ].map(([l, v]) => (
                     <div
                       key={l}
-                      className="rounded-xl border border-[#1d2545] bg-[#111830] p-4"
+                      className="min-w-0 rounded-xl border border-[#1d2545] bg-[#111830] p-2.5 sm:p-4"
                     >
-                      <div className="text-[11px] text-[#6b7396]">{l}</div>
-                      <div className="mt-1 text-2xl font-bold">{v}</div>
+                      <div className="truncate text-[11px] text-[#6b7396]">{l}</div>
+                      <div className="mt-1 text-lg font-bold sm:text-2xl">{v}</div>
                     </div>
                   ))}
                 </div>
@@ -647,7 +647,7 @@ export default function LandingPage() {
       {/* STATS */}
       <section className="px-6 py-10">
         <Reveal>
-          <div className="mx-auto grid max-w-5xl grid-cols-2 gap-6 rounded-2xl border border-[#1d2545] bg-[#0d1326]/80 p-8 backdrop-blur md:grid-cols-4">
+          <div className="mx-auto grid max-w-5xl grid-cols-2 gap-4 rounded-2xl border border-[#1d2545] bg-[#0d1326]/80 p-5 backdrop-blur sm:gap-6 sm:p-8 md:grid-cols-4">
             {stats.map((s) => (
               <div key={s.label} className="text-center">
                 <div className="bg-gradient-to-r from-[#8b9bff] to-[#34ebc1] bg-clip-text text-3xl font-extrabold text-transparent md:text-4xl">
@@ -703,13 +703,13 @@ export default function LandingPage() {
 
           <Reveal>
             <div className="mb-6 flex justify-center">
-              <div className="inline-flex rounded-xl border border-[#1d2545] bg-[#0d1326] p-1.5">
+              <div className="inline-flex max-w-full flex-wrap justify-center gap-1 rounded-xl border border-[#1d2545] bg-[#0d1326] p-1.5">
                 {tabs.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setActiveTab(t.id)}
-                    className={`rounded-lg px-6 py-2.5 text-sm font-semibold transition ${
+                    className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:px-6 sm:py-2.5 sm:text-sm ${
                       activeTab === t.id
                         ? "bg-gradient-to-r from-[#5b6ef5] to-[#4557e0] text-white shadow-[0_4px_14px_rgba(91,110,245,0.35)]"
                         : "text-[#8a94b8] hover:text-white"
@@ -721,7 +721,7 @@ export default function LandingPage() {
               </div>
             </div>
 
-            <div className="relative overflow-hidden rounded-2xl border border-[#2a3358] bg-[#0d1326] p-6 shadow-[0_30px_80px_rgba(0,0,0,0.5)] sm:p-8">
+            <div className="relative overflow-hidden rounded-2xl border border-[#2a3358] bg-[#0d1326] p-4 shadow-[0_30px_80px_rgba(0,0,0,0.5)] sm:p-8">
               <div className="absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#5b6ef5]/15 blur-[80px]" />
 
               <div key={activeTab} className="relay-pop relative">
@@ -805,7 +805,7 @@ export default function LandingPage() {
                       {mockTeam.map((m) => (
                         <div
                           key={m.name}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-[#1d2545] bg-[#111830] px-5 py-4"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1d2545] bg-[#111830] px-4 py-3.5 sm:px-5 sm:py-4"
                         >
                           <div className="flex items-center gap-4">
                             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#f59e0b] to-[#d97706] text-xs font-bold text-white">

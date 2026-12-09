@@ -1,47 +1,56 @@
-
 import { useCallback, useEffect, useState } from "react";
 
 import {
-  getNotifications,
-  getUnreadCount,
   markAsRead,
   markAllAsRead,
   deleteNotification,
 } from "../services/notificationService";
+import { workspaceStore } from "../services/workspaceStore";
 
 export default function useNotifications() {
-  const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const initialSnap = workspaceStore.getSnapshot("notifications");
 
-  const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = useState(
+    () => initialSnap?.data?.notifications || []
+  );
+  const [unreadCount, setUnreadCount] = useState(
+    () => initialSnap?.data?.unreadCount || 0
+  );
+
+  const [loading, setLoading] = useState(() => !initialSnap);
   const [error, setError] = useState("");
 
   // Fetch notifications and unread count
-  const fetchNotifications = useCallback(async () => {
-    try {
-      setError("");
-      setLoading(true);
+  const fetchNotifications = useCallback(
+    async ({ force = false, silent = false } = {}) => {
+      try {
+        await Promise.resolve();
+        setError("");
+        if (!silent) setLoading(true);
 
-      const [notificationResult, unreadResult] = await Promise.all([
-        getNotifications(1, 20),
-        getUnreadCount(),
-      ]);
+        const result = await workspaceStore.loadNotifications({ force });
 
-      setNotifications(notificationResult.data || []);
-      setUnreadCount(unreadResult || 0);
+        setNotifications(result?.notifications || []);
+        setUnreadCount(result?.unreadCount || 0);
+      } catch (err) {
+        console.error("Fetch Notifications Error:", err);
+        setError(err.message || "Unable to load notifications.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
-    } catch (err) {
-      console.error("Fetch Notifications Error:", err);
-      setError(err.message || "Unable to load notifications.");
-
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // Initial API call
+  // Initial API call (instant if cached, background refresh if stale)
   useEffect(() => {
-    fetchNotifications();
+    const snap = workspaceStore.getSnapshot("notifications");
+    if (!snap || snap.isStale) {
+      const id = setTimeout(() => {
+        void fetchNotifications({ silent: true });
+      }, 0);
+      return () => clearTimeout(id);
+    }
   }, [fetchNotifications]);
 
   // Mark one notification as read
@@ -49,16 +58,21 @@ export default function useNotifications() {
     try {
       await markAsRead(notificationId);
 
-      setNotifications((previous) =>
-        previous.map((notification) =>
+      setNotifications((previous) => {
+        const nextList = previous.map((notification) =>
           notification.notification_id === notificationId
             ? { ...notification, is_read: true }
             : notification
-        )
-      );
+        );
+        workspaceStore.updateNotificationsCache((cached) => ({
+          ...cached,
+          notifications: nextList,
+          unreadCount: Math.max(0, (cached?.unreadCount ?? 0) - 1),
+        }));
+        return nextList;
+      });
 
       setUnreadCount((previous) => Math.max(0, previous - 1));
-
     } catch (err) {
       console.error("Mark As Read Error:", err);
       throw err;
@@ -70,15 +84,20 @@ export default function useNotifications() {
     try {
       await markAllAsRead();
 
-      setNotifications((previous) =>
-        previous.map((notification) => ({
+      setNotifications((previous) => {
+        const nextList = previous.map((notification) => ({
           ...notification,
           is_read: true,
-        }))
-      );
+        }));
+        workspaceStore.updateNotificationsCache((cached) => ({
+          ...cached,
+          notifications: nextList,
+          unreadCount: 0,
+        }));
+        return nextList;
+      });
 
       setUnreadCount(0);
-
     } catch (err) {
       console.error("Mark All As Read Error:", err);
       throw err;
@@ -90,34 +109,47 @@ export default function useNotifications() {
     try {
       await deleteNotification(notificationId);
 
-      setNotifications((previous) =>
-        previous.filter(
-          (notification) =>
-            notification.notification_id !== notificationId
-        )
-      );
-
       const deletedNotification = notifications.find(
         (notification) =>
           notification.notification_id === notificationId
       );
 
+      setNotifications((previous) => {
+        const nextList = previous.filter(
+          (notification) =>
+            notification.notification_id !== notificationId
+        );
+        workspaceStore.updateNotificationsCache((cached) => ({
+          ...cached,
+          notifications: nextList,
+          unreadCount:
+            deletedNotification && !deletedNotification.is_read
+              ? Math.max(0, (cached?.unreadCount ?? 0) - 1)
+              : cached?.unreadCount ?? 0,
+        }));
+        return nextList;
+      });
+
       if (deletedNotification && !deletedNotification.is_read) {
         setUnreadCount((previous) => Math.max(0, previous - 1));
       }
-
     } catch (err) {
       console.error("Delete Notification Error:", err);
       throw err;
     }
   };
 
+  const refreshNotifications = useCallback(
+    () => fetchNotifications({ force: true }),
+    [fetchNotifications]
+  );
+
   return {
     notifications,
     unreadCount,
     loading,
     error,
-    fetchNotifications,
+    fetchNotifications: refreshNotifications,
     handleMarkAsRead,
     handleMarkAllAsRead,
     handleDeleteNotification,

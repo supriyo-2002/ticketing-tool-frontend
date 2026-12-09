@@ -1,26 +1,4 @@
 
-// import axiosInstance from "./axiosInstance";
-
-// // Create a Story or Task
-// export const createStoryOrTask = async (workItemData) => {
-//   try {
-//     const response = await axiosInstance.post(
-//       "/api/tickets",
-//       workItemData
-//     );
-
-//     return response.data;
-//   } catch (error) {
-//     console.error(
-//       "Create Story/Task API error:",
-//       error.response?.data || error.message
-//     );
-
-//     throw error;
-//   }
-// };
-
-
 import axiosInstance from "./axiosInstance";
 
 // Create a Story or Task
