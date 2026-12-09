@@ -376,7 +376,7 @@ export default function LandingPage() {
             : "bg-transparent"
         }`}
       >
-        <div className="mx-auto flex h-[72px] max-w-6xl items-center justify-between px-6">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:h-[72px] sm:px-6">
           <a href="#top" aria-label="Relay home">
             <Logo />
           </a>
@@ -805,7 +805,7 @@ export default function LandingPage() {
                       {mockTeam.map((m) => (
                         <div
                           key={m.name}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1d2545] bg-[#111830] px-4 py-3.5 sm:px-5 sm:py-4"
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#1d2545] bg-[#111830] px-5 py-4"
                         >
                           <div className="flex items-center gap-4">
                             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#f59e0b] to-[#d97706] text-xs font-bold text-white">

@@ -72,7 +72,7 @@ export default function LoginPage() {
     <div className="grid min-h-screen w-full grid-cols-1 bg-[#0a0e1a] md:grid-cols-2">
 
       {/* LEFT SIDE - Branding panel */}
-      <div className="relative flex flex-col justify-between gap-10 overflow-hidden px-6 py-8 sm:px-8 md:gap-0 md:px-16 md:py-14">
+      <div className="relative flex flex-col justify-between gap-10 overflow-hidden px-5 py-8 sm:px-8 sm:py-10 md:gap-0 md:px-12 md:py-12 xl:px-16 xl:py-14">
 
         <div
           className="pointer-events-none absolute inset-0"
@@ -116,7 +116,7 @@ export default function LoginPage() {
 
         {/* Middle text */}
         <div className="relative z-10 max-w-xl">
-          <h1 className="mb-5 text-3xl font-bold leading-tight tracking-tight text-[#f3f5fb] md:text-4xl">
+          <h1 className="mb-4 text-3xl font-bold leading-tight tracking-tight text-[#f3f5fb] sm:mb-5 sm:text-3xl lg:text-4xl">
             Every request, tracked from first message to resolution.
           </h1>
 
@@ -154,7 +154,7 @@ export default function LoginPage() {
       </div>
 
       {/* RIGHT SIDE - Sign in form */}
-      <div className="flex flex-col justify-center bg-[#0d1326] px-6 py-10 sm:px-8 md:px-16 lg:px-24 md:py-14">
+      <div className="flex flex-col justify-center bg-[#0d1326] px-5 py-10 sm:px-8 md:px-12 lg:px-16 xl:px-24 md:py-14">
         <div className="mx-auto w-full max-w-sm">
 
           <h2 className="mb-2 text-3xl font-bold tracking-tight text-[#f3f5fb]">
