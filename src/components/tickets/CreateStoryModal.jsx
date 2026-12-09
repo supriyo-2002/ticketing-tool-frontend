@@ -50,6 +50,7 @@ const CreateStoryModal = ({
 
             const createdStory = {
                 ...(rawCreated && typeof rawCreated === "object" ? rawCreated : {}),
+                ticket_id: rawCreated?.ticket_id ?? rawCreated?.id,
                 project_id:
                     rawCreated?.project_id ||
                     rawCreated?.project?.project_id ||
@@ -61,7 +62,7 @@ const CreateStoryModal = ({
                 priority_id: rawCreated?.priority_id || form.priority_id,
             };
 
-            onCreated?.(createdStory);
+            await onCreated?.(createdStory);
             onClose();
         } catch (err) {
             setError(

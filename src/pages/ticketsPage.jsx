@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   createTicket,
   updateTicket,
@@ -35,7 +35,7 @@ const BOARD_COLUMN_DEFS = [
   {
     label: "New / Active",
     dot: "bg-blue-400",
-    aliases: ["new active", "new", "active", "open"],
+    aliases: ["new active", "new", "active", "open", "to do", "todo", "backlog", "pending"],
   },
   {
     label: "In Progress",
@@ -57,7 +57,7 @@ const BOARD_COLUMN_DEFS = [
   {
     label: "Resolved / Done",
     dot: "bg-emerald-400",
-    aliases: ["resolved done", "resolved", "done"],
+    aliases: ["resolved done", "resolved", "done", "completed"],
   },
   {
     label: "Closed",
@@ -126,13 +126,13 @@ const normalizeTicket = (ticket, lookups = {}) => {
   const statusId = ticket.status_id ?? ticket.status?.status_id ?? null;
   const status =
     typeof ticket.status === "object"
-      ? ticket.status?.name
+      ? ticket.status?.status_name || ticket.status?.name
       : ticket.status;
 
   const priorityId = ticket.priority_id ?? ticket.priority?.priority_id ?? null;
   const priority =
     typeof ticket.priority === "object"
-      ? ticket.priority?.name
+      ? ticket.priority?.priority_name || ticket.priority?.name
       : ticket.priority;
 
   const resolvedProject =
@@ -335,6 +335,7 @@ function Avatar({ name = "Unassigned" }) {
 function TicketCard({
   ticket,
   children,
+  parentTitle = "",
   isDragging = false,
   onOpen,
   onDragStart,
@@ -353,23 +354,47 @@ function TicketCard({
       onDragStart={(event) => onDragStart(event, ticket.id)}
       onDragEnd={onDragEnd}
       onClick={() => onOpen(ticket)}
-      className={`cursor-grab rounded-xl border border-[#263650] bg-[#111c31] p-3.5 transition hover:-translate-y-0.5 hover:border-blue-500/60 hover:bg-[#15223a] active:cursor-grabbing ${isDragging ? "opacity-50 ring-2 ring-blue-500/60" : ""
+      className={`w-full max-w-full min-w-0 cursor-grab overflow-hidden rounded-xl border border-[#263650] bg-[#111c31] p-3.5 transition hover:-translate-y-0.5 hover:border-blue-500/60 hover:bg-[#15223a] active:cursor-grabbing ${isDragging ? "opacity-50 ring-2 ring-blue-500/60" : ""
         }`}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="min-w-0 break-all text-[11px] font-semibold tracking-wide text-slate-500">
-          {ticket.id}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          {ticket.ticketType && ticket.ticketType !== "TICKET" && (
+            <TypeBadge type={ticket.ticketType} />
+          )}
+          <span
+            title={ticket.id}
+            className="min-w-0 truncate text-[11px] font-semibold tracking-wide text-slate-500"
+          >
+            {ticket.id}
+          </span>
+        </div>
         <span className="shrink-0">
           <Icon name="more" size={16} />
         </span>
       </div>
 
-      <h3 className="text-sm font-semibold leading-5 text-slate-100">
+      {ticket.parentId && parentTitle && (
+        <p
+          title={`Story: ${parentTitle}`}
+          className="mb-1.5 truncate text-[11px] text-blue-300/80"
+        >
+          ↳ Story: {parentTitle}
+        </p>
+      )}
+
+      <h3
+        title={ticket.title}
+        aria-label={ticket.title}
+        className="line-clamp-2 min-h-[2.5rem] w-full break-words [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-slate-100"
+      >
         {ticket.title}
       </h3>
 
-      <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
+      <p
+        title={ticket.description || "No description added."}
+        className="mt-1 line-clamp-2 min-h-[2.5rem] w-full break-words [overflow-wrap:anywhere] text-xs leading-5 text-slate-500"
+      >
         {ticket.description || "No description added."}
       </p>
 
@@ -397,13 +422,17 @@ function TicketCard({
             {children.map((child) => (
               <div
                 key={child.id}
-                className="flex items-center gap-2 text-[11px] text-slate-400"
+                className="flex min-w-0 items-center justify-between gap-2 text-[11px] text-slate-400"
               >
-                <span className="text-slate-500">{child.id}</span>
-                <span className="min-w-0 flex-1 truncate">
+                <span
+                  title={child.title}
+                  className="min-w-0 flex-1 truncate text-slate-300"
+                >
                   {child.title}
                 </span>
-                <span>{child.status}</span>
+                <span className="shrink-0 whitespace-nowrap text-[10px] text-slate-400">
+                  {child.status}
+                </span>
               </div>
             ))}
           </div>
@@ -411,7 +440,10 @@ function TicketCard({
       )}
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="rounded-md border border-[#2a3b57] bg-[#0c1628] px-2 py-1 text-[10px] text-slate-400">
+        <span
+          title={ticket.project}
+          className="max-w-full truncate rounded-md border border-[#2a3b57] bg-[#0c1628] px-2 py-1 text-[10px] text-slate-400"
+        >
           {ticket.project}
         </span>
 
@@ -1043,6 +1075,7 @@ export default function TicketsPage() {
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const recentlyCreatedTicketsRef = useRef([]);
 
   const {
     statusMap,
@@ -1160,6 +1193,10 @@ export default function TicketsPage() {
         if (!silent) setLoading(true);
         setError("");
 
+        if (force) {
+          clearAxiosGetCache();
+        }
+
         const [list, statusList, priorityList, projectList] = await Promise.all([
           workspaceStore.loadTickets({ force }),
           workspaceStore.loadStatuses({ force }).catch(() => []),
@@ -1167,8 +1204,32 @@ export default function TicketsPage() {
           workspaceStore.loadProjects({ force }).catch(() => []),
         ]);
 
-        const records = Array.isArray(list) ? list : getResponseList(list);
-        setRawTickets(records);
+        const serverRecords = Array.isArray(list) ? list : getResponseList(list);
+        const now = Date.now();
+        const activePending = recentlyCreatedTicketsRef.current.filter(
+          (entry) => now - entry.createdAtMs < 30_000
+        );
+        const remainingPending = activePending.filter(
+          ({ item }) =>
+            !serverRecords.some((s) => {
+              const sid = s?.id ?? s?.ticket_id;
+              const iid = item?.id ?? item?.ticket_id;
+              return (
+                (sid != null && iid != null && String(sid) === String(iid)) ||
+                (s?.title &&
+                  item?.title &&
+                  s.title === item.title &&
+                  String(s?.ticket_type || "TICKET").toUpperCase() ===
+                    String(item?.ticket_type || "TICKET").toUpperCase())
+              );
+            })
+        );
+        recentlyCreatedTicketsRef.current = remainingPending;
+
+        setRawTickets([
+          ...remainingPending.map((entry) => entry.item),
+          ...serverRecords,
+        ]);
         if (Array.isArray(statusList) && statusList.length) {
           setBackendStatuses(statusList);
         }
@@ -1191,6 +1252,37 @@ export default function TicketsPage() {
       }
     },
     []
+  );
+
+  const handleWorkItemsChanged = useCallback(
+    (createdItem) => {
+      if (createdItem && typeof createdItem === "object") {
+        const itemId = createdItem.id ?? createdItem.ticket_id;
+        const normalizedRaw = {
+          ...createdItem,
+          ...(itemId != null ? { id: itemId, ticket_id: itemId } : {}),
+        };
+
+        if (itemId != null || createdItem.title) {
+          recentlyCreatedTicketsRef.current = [
+            { item: normalizedRaw, createdAtMs: Date.now() },
+            ...recentlyCreatedTicketsRef.current,
+          ];
+
+          setRawTickets((prev) => {
+            const exists =
+              itemId != null &&
+              prev.some(
+                (t) => String(t.id ?? t.ticket_id) === String(itemId)
+              );
+            return exists ? prev : [normalizedRaw, ...prev];
+          });
+        }
+      }
+
+      void loadTickets({ force: true, silent: true });
+    },
+    [loadTickets]
   );
 
   useEffect(() => {
@@ -1278,6 +1370,14 @@ export default function TicketsPage() {
     }));
   };
 
+  const parentTitleById = useMemo(() => {
+    const map = new Map();
+    for (const t of tickets) {
+      if (t.id != null) map.set(String(t.id), t.title);
+    }
+    return map;
+  }, [tickets]);
+
   const roots = useMemo(
     () => visible.filter((ticket) => !ticket.parentId),
     [visible]
@@ -1333,10 +1433,10 @@ export default function TicketsPage() {
         normalizeStatusKey(newPriority)
       );
 
-      await createTicket({
+      const payload = {
         title: title.trim(),
         description: description.trim(),
-        ticket_type: "TICKET",
+        ticket_type: "STORY",
         ...(matchedProjectId
           ? { project_id: matchedProjectId }
           : newProject.trim()
@@ -1348,7 +1448,30 @@ export default function TicketsPage() {
         ...(matchedPriorityId
           ? { priority_id: matchedPriorityId }
           : { priority: newPriority }),
-      });
+      };
+
+      const createResponse = await createTicket(payload);
+      const rawCreated =
+        createResponse?.data?.data ||
+        createResponse?.data?.ticket ||
+        createResponse?.ticket ||
+        createResponse?.data ||
+        createResponse;
+
+      if (rawCreated && typeof rawCreated === "object") {
+        const createdId = rawCreated.id ?? rawCreated.ticket_id;
+        const optimisticItem = {
+          ...payload,
+          ...rawCreated,
+          ...(createdId != null ? { id: createdId, ticket_id: createdId } : {}),
+          created_at: rawCreated.created_at || new Date().toISOString(),
+        };
+        recentlyCreatedTicketsRef.current = [
+          { item: optimisticItem, createdAtMs: Date.now() },
+          ...recentlyCreatedTicketsRef.current,
+        ];
+        setRawTickets((prev) => [optimisticItem, ...prev]);
+      }
 
       setShowCreate(false);
       setTitle("");
@@ -1357,17 +1480,17 @@ export default function TicketsPage() {
       setNewPriority("Medium");
       setNewStatus("New / Active");
 
-      setNotice("Ticket created successfully.");
+      setNotice("Story created successfully.");
       workspaceStore.invalidate(["tickets", "workItems", "dashboard"]);
       clearAxiosGetCache();
       await loadTickets({ force: true, silent: true });
     } catch (err) {
-      console.error("Unable to create ticket:", err);
+      console.error("Unable to create story:", err);
 
       setNotice(
         err.response?.data?.message ||
         err.message ||
-        "Unable to create ticket."
+        "Unable to create story."
       );
     } finally {
       setSaving(false);
@@ -1539,7 +1662,7 @@ export default function TicketsPage() {
               className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-lg shadow-blue-950/30 hover:bg-blue-500 sm:w-auto"
             >
               <Icon name="plus" />
-              New ticket
+              Create Story
             </button>
           </div>
         </header>
@@ -1742,7 +1865,7 @@ export default function TicketsPage() {
         {activeTab === "Stories & Tasks" && (
           <WorkItems
             onCountsChange={setWorkItemCounts}
-            onWorkItemsChanged={() => loadTickets({ force: true, silent: true })}
+            onWorkItemsChanged={handleWorkItemsChanged}
           />
         )}
 
@@ -1846,7 +1969,7 @@ export default function TicketsPage() {
               >
                 {boardColumns.map((col) => {
                   const status = col.label;
-                  const column = roots.filter(
+                  const column = visible.filter(
                     (ticket) =>
                       normalizeStatusKey(ticket.status) ===
                       normalizeStatusKey(status)
@@ -1891,7 +2014,7 @@ export default function TicketsPage() {
                         </div>
                       </div>
 
-                      <div className="space-y-3">
+                      <div className="min-w-0 w-full space-y-3">
                         {column.map((ticket) => {
                           const children = getChildTickets(ticket.id);
 
@@ -1900,6 +2023,11 @@ export default function TicketsPage() {
                               key={ticket.id}
                               ticket={ticket}
                               children={children}
+                              parentTitle={
+                                ticket.parentId
+                                  ? parentTitleById.get(String(ticket.parentId)) || ""
+                                  : ""
+                              }
                               isDragging={String(draggedId) === String(ticket.id)}
                               onOpen={setSelectedTicket}
                               onDragStart={(event, id) => {
@@ -1933,7 +2061,7 @@ export default function TicketsPage() {
                           className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#34445f] py-3 text-xs font-semibold text-slate-500 hover:border-blue-500/50 hover:text-blue-300"
                         >
                           <Icon name="plus" size={15} />
-                          Add ticket
+                          Add story
                         </button>
                       </div>
                     </section>
@@ -2002,7 +2130,7 @@ export default function TicketsPage() {
                               {ticket.id}
                             </p>
 
-                            <h3 className="break-words text-sm font-semibold text-slate-100">
+                            <h3 className="break-words [overflow-wrap:anywhere] text-sm font-semibold text-slate-100">
                               {ticket.title}
                             </h3>
 
@@ -2047,7 +2175,7 @@ export default function TicketsPage() {
                                   <p className="mt-1.5 break-all text-[10px] text-slate-500">
                                     {child.id}
                                   </p>
-                                  <p className="mt-1 break-words text-xs font-medium text-slate-200">
+                                  <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs font-medium text-slate-200">
                                     {child.title}
                                   </p>
                                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
@@ -2129,7 +2257,7 @@ export default function TicketsPage() {
                                       {ticket.id}
                                     </p>
 
-                                    <p className="mt-1 font-semibold text-slate-100">
+                                    <p className="mt-1 max-w-xs break-words [overflow-wrap:anywhere] font-semibold text-slate-100">
                                       {ticket.title}
                                     </p>
 
@@ -2265,7 +2393,7 @@ export default function TicketsPage() {
         />
       )}
 
-      {/* Create Ticket Modal */}
+      {/* Create Story Modal */}
       {showCreate && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm sm:p-4"
@@ -2279,10 +2407,10 @@ export default function TicketsPage() {
             <div className="mb-5 flex items-start justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  Create ticket
+                  Create Story
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  Add a new ticket to your project.
+                  Add a new story to your project.
                 </p>
               </div>
 
@@ -2296,14 +2424,14 @@ export default function TicketsPage() {
             </div>
 
             <label className="mb-2 block text-xs font-semibold text-slate-400">
-              Ticket title *
+              Story title *
             </label>
 
             <input
               autoFocus
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder="Enter ticket title"
+              placeholder="Enter story title"
               className="mb-4 h-11 w-full rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 text-sm text-white outline-none focus:border-blue-500"
               required
             />
@@ -2316,7 +2444,7 @@ export default function TicketsPage() {
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               rows={2}
-              placeholder="Describe the ticket..."
+              placeholder="Describe the story..."
               className="mb-4 w-full resize-none rounded-xl border border-[#2a3b57] bg-[#111c31] px-3 py-2.5 text-sm text-white outline-none focus:border-blue-500"
             />
 
@@ -2402,7 +2530,7 @@ export default function TicketsPage() {
                 disabled={saving}
                 className={buttonClass}
               >
-                {saving ? "Creating..." : "Create ticket"}
+                {saving ? "Creating..." : "Create Story"}
               </button>
             </div>
           </form>

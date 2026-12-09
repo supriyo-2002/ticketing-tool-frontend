@@ -862,7 +862,7 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
 
             workspaceStore.invalidate(["tickets", "workItems", "dashboard"]);
             clearAxiosGetCache();
-            onWorkItemsChanged?.();
+            onWorkItemsChanged?.(hydratedItem);
 
             const reloadId = isAllView
                 ? ALL_PROJECTS
@@ -1125,7 +1125,7 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
                             return (
                                 <article
                                     key={story.ticket_id}
-                                    className="rounded-xl border border-[#34445f] bg-[#111c31] p-4 transition hover:border-blue-500/40 sm:p-5"
+                                    className="min-w-0 overflow-hidden rounded-xl border border-[#34445f] bg-[#111c31] p-4 transition hover:border-blue-500/40 sm:p-5"
                                 >
                                     {/* Story Header */}
                                     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -1146,11 +1146,18 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
                                                 )}
                                             </div>
 
-                                            <h4 className="break-words text-base font-semibold text-white">
+                                            <h4
+                                                title={story.title}
+                                                aria-label={story.title}
+                                                className="line-clamp-2 w-full break-words [overflow-wrap:anywhere] text-base font-semibold leading-6 text-white"
+                                            >
                                                 {story.title}
                                             </h4>
 
-                                            <p className="mt-2 text-sm leading-6 text-slate-400">
+                                            <p
+                                                title={story.description || "No description added."}
+                                                className="mt-2 line-clamp-2 w-full break-words [overflow-wrap:anywhere] text-sm leading-6 text-slate-400"
+                                            >
                                                 {story.description || "No description added."}
                                             </p>
                                         </div>
@@ -1206,14 +1213,17 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
                                                 {childTasks.map((task) => (
                                                     <div
                                                         key={task.ticket_id}
-                                                        className="flex flex-col justify-between gap-3 rounded-lg border border-[#263650] bg-[#0c1628] p-3 sm:flex-row sm:items-center"
+                                                        className="flex min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-lg border border-[#263650] bg-[#0c1628] p-3 sm:flex-row sm:items-center"
                                                     >
-                                                        <div className="flex min-w-0 items-start gap-3">
+                                                        <div className="flex min-w-0 flex-1 items-start gap-3">
                                                             <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-blue-400" />
 
-                                                            <div className="min-w-0">
+                                                            <div className="min-w-0 flex-1">
                                                                 <div className="mb-1 flex flex-wrap items-center gap-2">
-                                                                    <span className="break-all text-[10px] text-slate-500">
+                                                                    <span
+                                                                        title={`#${task.ticket_id}`}
+                                                                        className="break-all text-[10px] text-slate-500"
+                                                                    >
                                                                         #{task.ticket_id}
                                                                     </span>
 
@@ -1222,7 +1232,11 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
                                                                     </span>
                                                                 </div>
 
-                                                                <p className="break-words text-sm font-medium text-slate-200">
+                                                                <p
+                                                                    title={task.title}
+                                                                    aria-label={task.title}
+                                                                    className="line-clamp-2 w-full break-words [overflow-wrap:anywhere] text-sm font-medium leading-5 text-slate-200"
+                                                                >
                                                                     {task.title}
                                                                 </p>
 
@@ -1287,7 +1301,7 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
                         {independentTasks.map((task) => (
                             <div
                                 key={task.ticket_id}
-                                className="rounded-xl border border-[#263650] bg-[#111c31] p-4"
+                                className="min-w-0 overflow-hidden rounded-xl border border-[#263650] bg-[#111c31] p-4"
                             >
                                 <div className="mb-2 flex items-center gap-2">
                                     <span className="rounded-md bg-blue-500/10 px-2 py-1 text-[10px] font-bold text-blue-300">
@@ -1299,11 +1313,18 @@ function WorkItems({ onCountsChange, onWorkItemsChanged }) {
                                     </span>
                                 </div>
 
-                                <h4 className="break-words text-sm font-semibold text-white">
+                                <h4
+                                    title={task.title}
+                                    aria-label={task.title}
+                                    className="line-clamp-2 min-h-[2.5rem] w-full break-words [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-white"
+                                >
                                     {task.title}
                                 </h4>
 
-                                <p className="mt-2 text-xs text-slate-400">
+                                <p
+                                    title={task.description || "No description added."}
+                                    className="mt-2 line-clamp-2 min-h-[2rem] w-full break-words [overflow-wrap:anywhere] text-xs leading-4 text-slate-400"
+                                >
                                     {task.description || "No description added."}
                                 </p>
 

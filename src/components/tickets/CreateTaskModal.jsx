@@ -547,6 +547,7 @@ const CreateTaskModal = ({
 
             const createdTask = {
                 ...(rawCreated && typeof rawCreated === "object" ? rawCreated : {}),
+                ticket_id: rawCreated?.ticket_id ?? rawCreated?.id,
                 project_id:
                     rawCreated?.project_id ||
                     rawCreated?.project?.project_id ||
